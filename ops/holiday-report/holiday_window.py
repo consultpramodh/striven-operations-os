@@ -48,6 +48,15 @@ def token():
     return _token["value"]
 
 
+def pascal(obj):
+    """Striven responds in camelCase; normalise keys to the PascalCase used in its spec."""
+    if isinstance(obj, dict):
+        return {(k[:1].upper() + k[1:]): pascal(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [pascal(v) for v in obj]
+    return obj
+
+
 def request(method, path, body=None):
     assert method == "GET" or (method == "POST" and path.endswith("/search")), "read-only"
     for attempt in range(6):
@@ -65,7 +74,7 @@ def request(method, path, body=None):
         try:
             calls[method] += 1
             with urllib.request.urlopen(req, timeout=120) as r:
-                return json.load(r)
+                return pascal(json.load(r))
         except urllib.error.HTTPError as e:
             if e.code == 401:
                 _token["value"] = None
