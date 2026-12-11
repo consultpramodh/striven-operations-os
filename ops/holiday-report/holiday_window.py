@@ -79,7 +79,9 @@ def request(method, path, body=None):
             if e.code == 401:
                 _token["value"] = None
             elif e.code not in (429, 500, 502, 503, 504):
-                print(f"HTTP {e.code} on {method} {path}", file=sys.stderr)
+                msg = e.read()[:300].decode("utf-8", "replace")
+                print(f"HTTP {e.code} on {method} {path} body={json.dumps(body)[:200]} -> {msg}",
+                      file=sys.stderr)
                 raise
             time.sleep(min(60, 2 ** attempt * 2))
         except urllib.error.URLError:
@@ -171,9 +173,18 @@ def main(out_path):
             if s.get("Id") is not None:
                 status_names[s["Id"]] = s.get("Name")
     status_ids = set(status_names)
+    print(f"statuses seen on orders: {sorted(status_names.items())}")
     for sid in range(1, STATUS_PROBE_MAX_ID + 1):
-        if sid not in status_ids and count({"StatusChangedTo": sid, "StatusChangedDateRange": all_time["DateCreatedRange"]}) > 0:
-            status_ids.add(sid)
+        if sid in status_ids:
+            continue
+        try:
+            if count({"StatusChangedTo": sid,
+                      "StatusChangedDateRange": all_time["DateCreatedRange"]}) > 0:
+                status_ids.add(sid)
+        except urllib.error.HTTPError as e:
+            if e.code != 400:
+                raise
+    print(f"status ids in use: {sorted(status_ids)}")
     status_ids = sorted(status_ids)
     approved_ids = [s for s in status_ids if "approv" in (status_names.get(s) or "").lower()]
 
