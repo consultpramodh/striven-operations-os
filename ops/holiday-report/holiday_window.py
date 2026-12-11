@@ -21,6 +21,7 @@ CLIENT_ID = os.environ["STRIVEN_CLIENT_ID"]
 SECRET = os.environ["STRIVEN_CLIENT_SECRET"]
 LAST_WINDOW_START_YEAR = 2025  # Dec 25 2025 - Jan 1 2026 is the latest completed window
 STATUS_PROBE_MAX_ID = 60
+UA = "Mozilla/5.0 StrivenOperationsOS/0.1"
 
 _token = {"value": None}
 calls = Counter()
@@ -37,6 +38,7 @@ def token():
         method="POST",
         headers={
             "Accept": "application/json",
+            "User-Agent": UA,
             "Content-Type": "application/x-www-form-urlencoded",
             "Authorization": f"Basic {basic}",
         },
@@ -55,6 +57,7 @@ def request(method, path, body=None):
             method=method,
             headers={
                 "Accept": "application/json",
+                "User-Agent": UA,
                 "Authorization": f"Bearer {token()}",
                 **({"Content-Type": "application/json"} if body is not None else {}),
             },
