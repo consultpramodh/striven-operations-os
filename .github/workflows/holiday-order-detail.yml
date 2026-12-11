@@ -1,0 +1,49 @@
+name: One-time holiday order detail export (read-only)
+
+on:
+  push:
+    branches:
+      - claude/friendly-albattani-86w88u
+    paths:
+      - ".github/workflows/holiday-window-report.yml"
+      - "ops/holiday-report/holiday_orders.py"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: holiday-window-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      STRIVEN_CLIENT_ID: ${{ secrets.CLIENT_ID }}
+      STRIVEN_CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
+      STRIVEN_BASE_URL: https://api.striven.com
+    steps:
+      - uses: actions/checkout@v4
+
+      # Read-only Striven queries. Business figures are never printed: this repo is public.
+      - name: Build report
+        run: python3 ops/holiday-report/holiday_orders.py "$RUNNER_TEMP/report.json"
+
+      - name: Encrypt report for the requesting session only
+        run: |
+          mkdir -p ops/holiday-report/out
+          openssl rand 32 > "$RUNNER_TEMP/k"
+          openssl enc -aes-256-cbc -pbkdf2 -salt -in "$RUNNER_TEMP/report.json" \
+            -out ops/holiday-report/out/report.json.enc -pass "file:$RUNNER_TEMP/k"
+          openssl pkeyutl -encrypt -pubin -inkey ops/holiday-report/report-key.pub.pem \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/k" -out ops/holiday-report/out/key.enc
+          rm -f "$RUNNER_TEMP/k" "$RUNNER_TEMP/report.json"
+
+      - name: Commit encrypted report
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add ops/holiday-report/out
+          git commit -m "ops: encrypted holiday order detail export"
+          git push origin HEAD:${{ github.ref_name }}
