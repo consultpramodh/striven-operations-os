@@ -122,21 +122,48 @@ def money(rows):
 
 def main(out_path):
     # 1. Earliest record in the tenant.
-    first, total_all = search({"SortExpression": "DateCreated", "SortOrder": 1}, 1, 1)
-    earliest = first[0]["DateCreated"][:10] if first else None
+    all_time = {"DateCreatedRange": rng(date(1995, 1, 1), date(2026, 12, 31))}
+    attempts = [
+        {**all_time, "SortExpression": "DateCreated", "SortOrder": 1},
+        {"SortExpression": "DateCreated", "SortOrder": 1},
+        all_time,
+        {},
+    ]
+    first, total_all, base = [], None, {}
+    for i, params in enumerate(attempts):
+        res = request("POST", "/v1/sales-orders/search", {**params, "PageIndex": 0, "PageSize": 1})
+        data = res.get("Data") if isinstance(res, dict) else None
+        # Shape-only diagnostics: no business values are printed.
+        print(f"probe {i}: type={type(res).__name__} "
+              f"keys={sorted(res)[:10] if isinstance(res, dict) else None} "
+              f"rows={len(data) if isinstance(data, list) else None}")
+        if data:
+            first, total_all, base = data, res.get("TotalCount"), params
+            break
+    if not first:
+        raise SystemExit("No sales orders returned by any probe")
+    if "SortExpression" not in base:
+        # Sorting unsupported: find earliest by scanning year by year.
+        for y in range(1995, 2027):
+            rows, _ = search({"DateCreatedRange": rng(date(y, 1, 1), date(y, 12, 31))}, 1000, 50)
+            if rows:
+                first = [min(rows, key=lambda r: r["DateCreated"])]
+                break
+    earliest = first[0]["DateCreated"][:10]
     earliest_year = int(earliest[:4])
 
     # 2. Status id -> name map: names from the most recent orders, ids validated via probing.
     status_names = {}
     for sort_order in (2, 1):
-        recent, _ = search({"SortExpression": "DateCreated", "SortOrder": sort_order}, 1000, 5)
+        recent, _ = search({**all_time, "SortExpression": "DateCreated",
+                            "SortOrder": sort_order}, 1000, 5)
         for r in recent:
             s = r.get("Status") or {}
             if s.get("Id") is not None:
                 status_names[s["Id"]] = s.get("Name")
     status_ids = set(status_names)
     for sid in range(1, STATUS_PROBE_MAX_ID + 1):
-        if sid not in status_ids and count({"StatusChangedTo": sid}) > 0:
+        if sid not in status_ids and count({"StatusChangedTo": sid, "StatusChangedDateRange": all_time["DateCreatedRange"]}) > 0:
             status_ids.add(sid)
     status_ids = sorted(status_ids)
     approved_ids = [s for s in status_ids if "approv" in (status_names.get(s) or "").lower()]
