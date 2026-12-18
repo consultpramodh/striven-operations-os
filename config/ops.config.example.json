@@ -1,0 +1,9 @@
+{
+  "technicians": [],
+  "jobTaskTypeIds": [],
+  "serviceTaskTypeId": null,
+  "quoteOpportunityTypeId": null,
+  "jobsPerTechPerDay": 4,
+  "pricing": { "rule": "keep-margin", "markupPercent": 40 },
+  "priceChangeReviewPercent": 15
+}

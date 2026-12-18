@@ -1,0 +1,85 @@
+name: Live Ops Readiness (read-only, one-time)
+
+# Read-only: StrivenReadOnlyClient allows GET and POST to .../search only.
+# This repo is public, so the log shows pass/fail per check and nothing else.
+# Task types, employees and opportunity types go into an encrypted report committed back to
+# this branch; only the holder of the private key (kept outside Git) can read it.
+# Remove this workflow once the ops config is filled in.
+
+on:
+  push:
+    branches:
+      - claude/relaxed-ptolemy-zqhawe
+    paths:
+      - .github/workflows/live-ops-readiness.yml
+      - src/ops/readiness.ts
+      - ops/receipts-readiness/report-key.pub.pem
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live-ops-readiness
+  cancel-in-progress: false
+
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    env:
+      STRIVEN_CLIENT_ID: ${{ secrets.STRIVEN_CLIENT_ID || secrets.CLIENT_ID || secrets.STRIVEN_CLIENTID || secrets.CLIENTID || vars.STRIVEN_CLIENT_ID || vars.CLIENT_ID }}
+      STRIVEN_CLIENT_SECRET: ${{ secrets.STRIVEN_CLIENT_SECRET || secrets.CLIENT_SECRET || secrets.STRIVEN_CLIENTSECRET || secrets.CLIENTSECRET }}
+      STRIVEN_BASE_URL: https://api.striven.com
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Fail closed if credentials are unavailable
+        shell: bash
+        run: |
+          if [ -z "$STRIVEN_CLIENT_ID" ] || [ -z "$STRIVEN_CLIENT_SECRET" ]; then
+            echo "Striven credentials were not resolved from Actions secrets."
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run read-only readiness check
+        env:
+          READINESS_OUT: ${{ runner.temp }}/ops-readiness.json
+        run: npm run -s ops:readiness
+
+      - name: Encrypt the report (public repo)
+        shell: bash
+        env:
+          READINESS_OUT: ${{ runner.temp }}/ops-readiness.json
+        run: |
+          set -euo pipefail
+          mkdir -p out/ops-readiness
+          openssl rand 32 > "$RUNNER_TEMP/k"
+          openssl enc -aes-256-cbc -pbkdf2 -salt \
+            -in "$READINESS_OUT" -out out/ops-readiness/report.json.enc \
+            -pass file:"$RUNNER_TEMP/k"
+          openssl pkeyutl -encrypt -pubin -inkey ops/receipts-readiness/report-key.pub.pem \
+            -pkeyopt rsa_padding_mode:oaep -in "$RUNNER_TEMP/k" -out out/ops-readiness/key.enc
+          rm -f "$RUNNER_TEMP/k" "$READINESS_OUT"
+
+      - name: Commit the encrypted report back to this branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add out/ops-readiness/report.json.enc out/ops-readiness/key.enc
+          git commit -m "chore(ops): encrypted live readiness report"
+          for i in 1 2 3; do
+            git pull --rebase origin "${{ github.ref_name }}" && git push origin "HEAD:${{ github.ref_name }}" && exit 0
+            sleep $((i * 5))
+          done
+          exit 1

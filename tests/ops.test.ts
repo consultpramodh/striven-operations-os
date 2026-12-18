@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { buildBoard, moveJob, scheduleJob, type Job } from "../src/dispatch/board.js";
@@ -11,183 +9,19 @@ import { phoneKey } from "../src/leads/match.js";
 import type { LeadExtraction } from "../src/leads/schema.js";
 import type { LeadRecord } from "../src/leads/types.js";
 import { DEFAULT_OPS_CONFIG, parseOpsConfig, type OpsConfig } from "../src/ops/config.js";
+import { runOpsReadiness } from "../src/ops/readiness.js";
 import { JsonStore } from "../src/ops/store.js";
 import { ageInvoices, workload } from "../src/owner/reports.js";
 import { applyRun, approveRows, compareLine, parseCsv, readPriceList, startRun, type PriceRun } from "../src/pricelists/pricelist.js";
-import { StrivenTokenManager } from "../src/striven/auth.js";
-import { PascalCaseReader } from "../src/striven/casing.js";
-import { StrivenReadOnlyClient } from "../src/striven/client.js";
-import { ApiMeter } from "../src/striven/metrics.js";
-import { AuditLedger, StrivenWriteGate, switchesFromEnv, type WriteRequest } from "../src/striven/write-gate.js";
+import { createApp } from "../src/server/app.js";
+import { hashPin, Sessions, type AppUser } from "../src/server/auth.js";
+import { DEFAULT_RECEIPTS_CONFIG } from "../src/receipts/config.js";
+import { ReceiptStore } from "../src/receipts/store.js";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { switchesFromEnv, type WriteRequest } from "../src/striven/write-gate.js";
 
-const BASE = "https://api.striven.test";
-const LIVE = { SOS_WRITES_ENABLED: "true", SOS_WRITE_WORKFLOWS: "leads,dispatch,field,pricelists" };
-const DAY = "2026-12-18";
-
-// ---------- a small fake Striven that answers in camelCase, like the live API ----------
-
-type Rec = Record<string, unknown>;
-
-function camel(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(camel);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k.charAt(0).toLowerCase() + k.slice(1), camel(v)]));
-  }
-  return value;
-}
-
-interface Fake {
-  customers: Rec[];
-  tasks: Map<number, Rec & { Assignments: Array<{ Id: number; Type: string }>; Checklist: Array<{ Id: number; Name: string; Notes: string }> }>;
-  opportunities: Rec[];
-  items: Map<number, Rec>;
-  invoices: Rec[];
-  writes: string[];
-  nextId: number;
-}
-
-function fakeStriven(): Fake {
-  const task = (id: number, title: string, techs: number[], start: string | null) => ({
-    Id: id,
-    Title: title,
-    Type: { Id: 10, Name: "Service" },
-    Status: { Id: 1, Name: "Open" },
-    Customer: { Id: 501, Name: "Linda Ferris" },
-    StartDateTime: start,
-    Assignments: techs.map((Id) => ({ Id, Type: "employee" })),
-    Checklist: [
-      { Id: 1, Name: "Check gas pressure", Notes: "" },
-      { Id: 2, Name: "CO test", Notes: "" },
-    ],
-  });
-  return {
-    customers: [
-      { Id: 501, Name: "Linda Ferris", PhoneNumber: "(250) 555-0142" },
-      { Id: 502, Name: "Gord Albright", PhoneNumber: "250-555-0119" },
-    ],
-    tasks: new Map([
-      [900, task(900, "Annual service", [11], `${DAY}T08:00:00`)],
-      [901, task(901, "Pilot repair", [], null)],
-      [902, task(902, "Install", [12], `${DAY}T13:30:00`)],
-    ]),
-    opportunities: [],
-    items: new Map([
-      [70, { Id: 70, Name: "Linear 60 insert", ItemNumber: "NH-LX60", ItemType: { Id: 1, Name: "Inventory" }, Cost: 3890, Price: 5835, Active: true, QtyOnHand: 2 }],
-      [71, { Id: 71, Name: "Blower kit", ItemNumber: "NH-BK-01", ItemType: { Id: 1, Name: "Inventory" }, Cost: 289, Price: 433.5, Active: true }],
-      [72, { Id: 72, Name: "Glass 36", ItemNumber: "NH-GL-36", ItemType: { Id: 1, Name: "Inventory" }, Cost: 342, Price: 513, Active: true }],
-    ]),
-    invoices: [],
-    writes: [],
-    nextId: 1000,
-  };
-}
-
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(camel(body)), { status, headers: { "content-type": "application/json" } });
-
-function route(f: Fake, method: string, path: string, body: unknown): Response {
-  const b = (body ?? {}) as Rec;
-  const page = (rows: unknown[]) => json({ TotalCount: rows.length, Data: rows });
-  let m: RegExpMatchArray | null;
-  if (method !== "GET" && !path.endsWith("/search")) f.writes.push(`${method} ${path}`);
-
-  if (path === "/v1/customers/search") {
-    const phone = typeof b.Phone === "string" ? b.Phone : null;
-    const name = typeof b.Name === "string" ? b.Name.toLowerCase() : null;
-    return page(f.customers.filter((c) => (phone ? String(c.PhoneNumber).replace(/\D/g, "").includes(phone) : name ? String(c.Name).toLowerCase().includes(name) : true)));
-  }
-  if ((m = path.match(/^\/v1\/customers\/(\d+)$/))) {
-    const c = f.customers.find((x) => x.Id === Number(m?.[1]));
-    return c ? json(c) : json({ message: "not found" }, 404);
-  }
-  if (path === "/v1/customers/create") {
-    const c = { Id: f.nextId++, Name: b.CustomerName ?? `${b.FirstName} ${b.LastName}`, PhoneNumber: b.Phone };
-    f.customers.push(c);
-    return json(c);
-  }
-  if (path === "/v2/tasks/search") {
-    const title = typeof b.Title === "string" ? b.Title : null;
-    const rows = [...f.tasks.values()].filter((t) => (title ? String(t.Title).includes(title) : true)).map((t) => ({ Id: t.Id, Title: t.Title, Status: t.Status }));
-    return page(rows);
-  }
-  if (path === "/v2/tasks" && method === "POST") {
-    const id = f.nextId++;
-    f.tasks.set(id, { Id: id, Title: b.Title, Type: b.Type, Status: { Id: 1, Name: "Open" }, Customer: b.Customer, StartDateTime: null, Assignments: [], Checklist: [] } as never);
-    return json({ Id: id });
-  }
-  if ((m = path.match(/^\/v2\/tasks\/(\d+)$/))) {
-    const t = f.tasks.get(Number(m[1]));
-    if (!t) return json({}, 404);
-    if (method === "PATCH") {
-      t.StartDateTime = b.StartDateTime;
-      return new Response("", { status: 200 });
-    }
-    const { Checklist: _c, ...detail } = t;
-    return json(detail);
-  }
-  if ((m = path.match(/^\/v2\/tasks\/(\d+)\/assignments$/))) {
-    const t = f.tasks.get(Number(m[1]));
-    if (!t) return json({}, 404);
-    if (method === "POST") t.Assignments.push({ Id: Number(b.Id), Type: String(b.Type) });
-    if (method === "DELETE") t.Assignments = t.Assignments.filter((a) => a.Id !== b.Id);
-    return method === "GET" ? json(t.Assignments) : new Response("", { status: 200 });
-  }
-  if ((m = path.match(/^\/v2\/tasks\/(\d+)\/checklist-items(?:\/(\d+))?$/))) {
-    const t = f.tasks.get(Number(m[1]));
-    if (!t) return json({}, 404);
-    if (method === "POST") {
-      const item = t.Checklist.find((i) => i.Id === Number(m?.[2]));
-      if (item) item.Notes = typeof body === "string" ? body : "";
-      return new Response("", { status: 200 });
-    }
-    return json(t.Checklist);
-  }
-  if ((m = path.match(/^\/v2\/tasks\/(\d+)\/mark-done$/))) {
-    const t = f.tasks.get(Number(m[1]));
-    if (t) t.Status = { Id: 3, Name: "Done" };
-    return new Response("", { status: 200 });
-  }
-  if (path === "/v1/opportunities/search") return page(f.opportunities.filter((o) => String(o.Title).includes(String(b.Title ?? ""))));
-  if (path === "/v1/opportunities") {
-    const o = { Id: f.nextId++, ...b };
-    f.opportunities.push(o);
-    return json(o);
-  }
-  if ((m = path.match(/^\/v1\/opportunities\/(\d+)$/))) return json(f.opportunities.find((o) => o.Id === Number(m?.[1])) ?? {});
-  if (path === "/v1/items/search") {
-    const sku = String(b.ItemNumber ?? "").toLowerCase();
-    return page([...f.items.values()].filter((i) => String(i.ItemNumber).toLowerCase().includes(sku)));
-  }
-  if ((m = path.match(/^\/v1\/items\/(\d+)$/))) return json(f.items.get(Number(m[1])) ?? {});
-  if (path === "/v1/items" && method === "POST") {
-    const id = Number(b.Id);
-    f.items.set(id, { ...b, Active: true });
-    return json(f.items.get(id));
-  }
-  if (path === "/v1/invoices/search") return page(f.invoices);
-  return json({ message: `fake has no route ${method} ${path}` }, 404);
-}
-
-function install(f: Fake): () => void {
-  const original = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input));
-    if (url.pathname.endsWith("/accesstoken")) return new Response(JSON.stringify({ access_token: "t", expires_in: 3600 }), { status: 200 });
-    const raw = init?.body ? JSON.parse(String(init.body)) : undefined;
-    return route(f, init?.method ?? "GET", url.pathname, raw);
-  }) as typeof fetch;
-  return () => {
-    globalThis.fetch = original;
-  };
-}
-
-async function world(env: NodeJS.ProcessEnv = LIVE) {
-  const dir = await mkdtemp(join(tmpdir(), "ops-test-"));
-  const tokens = new StrivenTokenManager(BASE, "id", "secret");
-  const meter = new ApiMeter();
-  const reader = new PascalCaseReader(new StrivenReadOnlyClient(BASE, tokens, meter));
-  const gate = new StrivenWriteGate(BASE, tokens, meter, switchesFromEnv(env), new AuditLedger(join(dir, "ledger.jsonl")));
-  return { dir, reader, gate };
-}
+import { DAY, fakeStriven, install, world } from "./helpers/fake-striven.js";
 
 const config: OpsConfig = parseOpsConfig({
   technicians: [
@@ -198,6 +32,8 @@ const config: OpsConfig = parseOpsConfig({
   serviceTaskTypeId: 10,
   quoteOpportunityTypeId: 4,
 });
+
+type Rec = Record<string, unknown>;
 
 // ---------- write gate ----------
 
@@ -484,4 +320,97 @@ test("ops config: defaults, and bad IDs are refused", () => {
   assert.equal(DEFAULT_OPS_CONFIG.pricing.rule, "keep-margin");
   assert.throws(() => parseOpsConfig({ technicians: [{ employeeId: "11", name: "x" }] }), /positive integer/);
   assert.throws(() => parseOpsConfig({ pricing: { rule: "cheap" } }), /pricing.rule/);
+});
+
+// ---------- the web app ----------
+
+test("web app: sign-in, roles, request header, and a call that becomes a job", async () => {
+  const f = fakeStriven();
+  const restore = install(f);
+  const { dir, reader, gate } = await world({});
+  const users: AppUser[] = [
+    { name: "Office", role: "office", pin: hashPin("111111") },
+    { name: "Marc", role: "tech", employeeId: 11, pin: hashPin("222222") },
+  ];
+  const handler = createApp({
+    users,
+    sessions: new Sessions("x".repeat(40)),
+    reader,
+    gate,
+    switches: switchesFromEnv({}),
+    ops: config,
+    receiptsConfig: DEFAULT_RECEIPTS_CONFIG,
+    leads: new JsonStore<LeadRecord>(join(dir, "leads"), "L"),
+    prices: new JsonStore<PriceRun>(join(dir, "prices"), "P"),
+    receipts: new ReceiptStore(join(dir, "receipts")),
+    fieldLedger: new FieldLedger(join(dir, "field.jsonl")),
+    leadExtractor: extractor(extraction()),
+    receiptExtractor: { model: "fake", extract: async () => { throw new Error("not used"); } },
+    webDir: join(process.cwd(), "web"),
+    secureCookie: false,
+  });
+  const server = createServer((req, res) => void handler(req, res));
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const call = async (path: string, body?: unknown, cookie = "", header = true) => {
+    const res = await fetch(base + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(header ? { "X-Requested-With": "sos" } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { status: res.status, body: (await res.json().catch(() => null)) as Record<string, unknown> | null, cookie: res.headers.get("set-cookie")?.split(";")[0] ?? "", res };
+  };
+  try {
+    const page = await fetch(`${base}/`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get("content-security-policy") ?? "", /default-src 'self'/);
+    assert.equal((await fetch(`${base}/../package.json`)).status, 404);
+
+    assert.equal((await call("/api/me")).status, 401);
+    assert.equal((await call("/api/login", { name: "Office", pin: "000000" })).status, 401);
+    assert.equal((await call("/api/login", { name: "Office", pin: "111111" }, "", false)).status, 403);
+    const office = (await call("/api/login", { name: "office", pin: "111111" })).cookie;
+    const tech = (await call("/api/login", { name: "Marc", pin: "222222" })).cookie;
+    assert.match(office, /^sos_session=/);
+
+    assert.equal((await call("/api/board", undefined, tech)).status, 403);
+    assert.equal((await call(`/api/board?date=${DAY}`, undefined, office)).status, 200);
+    const mine = await call(`/api/my/jobs?date=${DAY}`, undefined, tech);
+    assert.deepEqual((mine.body as unknown as Array<{ id: number }>).map((j) => j.id), [900]);
+
+    const lead = (await call("/api/leads", { source: "voicemail", text: "pilot keeps going out" }, office)).body as { id: string; match: { status: string } };
+    assert.equal(lead.match.status, "MATCHED");
+    const task = await call(`/api/leads/${lead.id}/task`, {}, office);
+    assert.equal((task.body?.outcome as { kind: string }).kind, "DRY_RUN");
+    assert.deepEqual(f.writes, []);
+    assert.equal((await call(`/api/leads/${lead.id}/task`, {}, tech)).status, 403);
+  } finally {
+    server.close();
+    restore();
+  }
+});
+
+test("ops readiness reads type, employee and record shapes and keeps no emails", async () => {
+  const f = fakeStriven();
+  const restore = install(f);
+  const previous = process.env.OPS_CONFIG;
+  process.env.OPS_CONFIG = join("does-not-exist", "ops.config.json");
+  try {
+    const { reader } = await world();
+    const { checks, report } = await runOpsReadiness(reader);
+    const failed = checks.filter((c) => !c.ok && c.critical).map((c) => c.name);
+    assert.deepEqual(failed, []);
+    assert.deepEqual(report.taskTypes, [
+      { id: 10, name: "Service", active: true },
+      { id: 11, name: "Install", active: true },
+    ]);
+    assert.deepEqual(report.markDoneRequiredFields, { "11": ["Serial number"] });
+    assert.deepEqual(report.opportunityTypes, [{ id: 3, name: "Quote" }]);
+    assert.ok(!JSON.stringify(report).includes("example.test"), "employee emails must not be kept");
+    assert.deepEqual(f.writes, []);
+  } finally {
+    if (previous === undefined) delete process.env.OPS_CONFIG;
+    else process.env.OPS_CONFIG = previous;
+    restore();
+  }
 });

@@ -15,3 +15,6 @@ secrets/
 
 # Receipt photos, review queue and write audit ledger (tenant financial data)
 receipts-data/
+
+# Operations app runtime data (leads, field ledger, price runs, audit ledger)
+ops-data/

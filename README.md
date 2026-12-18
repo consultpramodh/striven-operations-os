@@ -51,3 +51,16 @@ The first controlled write workflow: receipt photo → Claude reads it → check
 vendor match → manager approval → `POST /v1/bills` through the single write gate.
 Writes are off by default; `post` is a dry run until `SOS_WRITES_ENABLED=true` and
 `SOS_WRITE_WORKFLOWS=receipts`. See `docs/RECEIPTS.md`.
+
+## Stage 2 — Operations app
+
+One web app for the office, the owner and technicians, on top of Striven:
+
+- **Calls and leads**: paste a voicemail, call note, web form or email. It is read, summarised and matched to a Striven customer by phone, then becomes a service task or a quote opportunity. Gas smell, CO alarms and other safety concerns are never booked as normal visits.
+- **Dispatch**: the day's jobs by technician; give a job to a technician and set its start time.
+- **Field**: a phone-sized view of each technician's day, checklist and completion, which keeps working offline and sends when back online.
+- **Price lists**: upload a supplier CSV, compare costs with Striven items, approve, then apply. Large changes are held for review.
+- **Receipts**: the Stage 1 workflow, in the same app.
+- **Owner**: receivables aging and technician workload.
+
+Every Striven change goes through the write gate and is off until switched on. Start with `npm run ops:server`; setup, users, roles and switches are in `docs/OPERATIONS.md`.

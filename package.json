@@ -16,7 +16,10 @@
     "live:metadata": "node --import tsx src/discovery/live-metadata.ts",
     "live:relationship": "node --import tsx src/discovery/live-relationship.ts",
     "receipts": "node --import tsx src/receipts/cli.ts",
-    "receipts:readiness": "node --import tsx src/receipts/readiness.ts"
+    "receipts:readiness": "node --import tsx src/receipts/readiness.ts",
+    "ops:server": "node --import tsx src/server/main.ts",
+    "ops:user": "node --import tsx src/server/users-cli.ts",
+    "ops:readiness": "node --import tsx src/ops/readiness.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",

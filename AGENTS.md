@@ -9,7 +9,7 @@ Build a reliable, API-native operations layer for Striven that can discover tena
 - Striven is the source of truth for operational records.
 - Never guess IDs, custom-field identities, or entity relationships.
 - Discovery code is read-only: GET and explicit POST /Search only (`StrivenReadOnlyClient`).
-- The only mutation path is `src/striven/write-gate.ts`: allowlisted method/path/fields per workflow, off unless `SOS_WRITES_ENABLED=true` and the workflow is in `SOS_WRITE_WORKFLOWS`, never retried. The first workflow allowed is receipts -> `POST /v1/bills` (R4, manager approval required). See `docs/RECEIPTS.md`.
+- The only mutation path is `src/striven/write-gate.ts`: allowlisted method/path/fields per workflow, off unless `SOS_WRITES_ENABLED=true` and the workflow is in `SOS_WRITE_WORKFLOWS`, never retried. The allowlist is: receipts -> `POST /v1/bills` (R4, manager approval; `docs/RECEIPTS.md`); leads -> `POST /v2/tasks`, `POST /v1/opportunities`, `POST /v1/customers/create` (create only, after a search); dispatch -> `POST`/`DELETE /v2/tasks/{id}/assignments`, `PATCH /v2/tasks/{id}` (StartDateTime only); field -> checklist-item notes and `mark-done`; pricelists -> `POST /v1/items` (R3, owner approval, full item re-read and verified). See `docs/OPERATIONS.md`. Adding a path, field or workflow to the allowlist needs a test and a doc update in the same change.
 - Search before create once writes are introduced.
 - All mutations must pass one write gate and be idempotent, auditable, and verified.
 - Breaking schema drift pauses only affected workflows.

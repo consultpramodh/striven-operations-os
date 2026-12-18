@@ -46,11 +46,11 @@ interface Named {
 const PAGE_SIZE = 100;
 const MAX_PAGES = 20;
 
-function errorStatus(error: unknown): number | undefined {
+export function errorStatus(error: unknown): number | undefined {
   return error instanceof StrivenHttpError ? error.status : undefined;
 }
 
-async function allPages<T>(reader: StrivenReadApi, path: string, filter: Record<string, unknown>, what: string): Promise<{ rows: T[]; truncated: boolean }> {
+export async function allPages<T>(reader: StrivenReadApi, path: string, filter: Record<string, unknown>, what: string): Promise<{ rows: T[]; truncated: boolean }> {
   const rows: T[] = [];
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const result = await reader.search<unknown>(path, { ...filter, PageIndex: page, PageSize: PAGE_SIZE });
@@ -63,7 +63,7 @@ async function allPages<T>(reader: StrivenReadApi, path: string, filter: Record<
   return { rows, truncated: true };
 }
 
-function hasKeys(row: unknown, keys: string[]): string[] {
+export function hasKeys(row: unknown, keys: string[]): string[] {
   const object = (row ?? {}) as Record<string, unknown>;
   return keys.filter((key) => !(key in object));
 }
