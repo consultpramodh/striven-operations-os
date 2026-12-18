@@ -275,6 +275,7 @@ test("price lists: only approved lines are applied, nothing but cost and price c
     assert.equal(after.Price, 6180);
     assert.equal(after.Name, JSON.parse(before).Name);
     assert.equal("QtyOnHand" in after, false, "read-only fields are not sent back");
+    assert.deepEqual(after.COGSGLAccount, { Id: 5, Name: "COGS" }, "live camelCase names go back under the model's spelling");
     assert.match(String(run.rows[2]?.result), /changed in Striven/);
 
     const big = (await startRun({ csv: "SKU,Cost\nNH-BK-01,500\n", fileName: "b.csv", vendor: "N", by: "Owner" }, { reader, config, store })).run;
@@ -282,6 +283,13 @@ test("price lists: only approved lines are applied, nothing but cost and price c
     assert.deepEqual(await applyRun(big, "Owner", { reader, gate, store }), { applied: 0, skipped: 1, problems: 0 });
     await approveRows(big, ["NH-BK-01"], "Owner", store);
     assert.deepEqual(await applyRun(big, "Owner", { reader, gate, store }), { applied: 1, skipped: 0, problems: 0 });
+
+    f.items.set(72, { ...(f.items.get(72) as Rec), Cost: 342, Mystery: 1 }); // a field this app does not know
+    const odd = (await startRun({ csv: "SKU,Cost\nNH-GL-36,345\n", fileName: "c.csv", vendor: "N", by: "Owner" }, { reader, config, store })).run;
+    const writesBefore = f.writes.length;
+    assert.deepEqual(await applyRun(odd, "Owner", { reader, gate, store }), { applied: 0, skipped: 1, problems: 0 });
+    assert.match(String(odd.rows[0]?.result), /does not know \(Mystery\)/);
+    assert.equal(f.writes.length, writesBefore);
   } finally {
     restore();
   }

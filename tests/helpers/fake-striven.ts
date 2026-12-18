@@ -59,7 +59,7 @@ export function fakeStriven(): Fake {
     ]),
     opportunities: [],
     items: new Map([
-      [70, { Id: 70, Name: "Linear 60 insert", ItemNumber: "NH-LX60", ItemType: { Id: 1, Name: "Inventory" }, Cost: 3890, Price: 5835, Active: true, QtyOnHand: 2 }],
+      [70, { Id: 70, Name: "Linear 60 insert", ItemNumber: "NH-LX60", ItemType: { Id: 1, Name: "Inventory" }, CogsglAccount: { Id: 5, Name: "COGS" }, Cost: 3890, Price: 5835, Active: true, QtyOnHand: 2 }],
       [71, { Id: 71, Name: "Blower kit", ItemNumber: "NH-BK-01", ItemType: { Id: 1, Name: "Inventory" }, Cost: 289, Price: 433.5, Active: true }],
       [72, { Id: 72, Name: "Glass 36", ItemNumber: "NH-GL-36", ItemType: { Id: 1, Name: "Inventory" }, Cost: 342, Price: 513, Active: true }],
     ]),

@@ -50,6 +50,18 @@ const ITEM_FIELDS = fields(
   "Active", "DateCreated", "CreatedBy", "LastUpdatedDate", "LastUpdatedBy",
 );
 
+/**
+ * The Item model's spelling of a field read back from Striven. Live responses are camelCase
+ * and the reader capitalises only the first letter, so "cogsglAccount" reads as
+ * "CogsglAccount" where the model says "COGSGLAccount". Returns undefined for a field the
+ * model does not have.
+ */
+export function itemFieldName(key: string): string | undefined {
+  const lower = key.toLowerCase();
+  for (const name of ITEM_FIELDS) if (name.toLowerCase() === lower) return name;
+  return undefined;
+}
+
 export const WRITE_ALLOWLIST: readonly AllowlistEntry[] = [
   {
     workflow: "receipts",

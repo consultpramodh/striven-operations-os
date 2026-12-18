@@ -2,7 +2,7 @@ import { actionKey } from "../ops/keys.js";
 import type { OpsConfig } from "../ops/config.js";
 import type { JsonStore } from "../ops/store.js";
 import { searchRows, toPascalKeys, type StrivenReadApi } from "../striven/casing.js";
-import type { StrivenWriteGate, WriteOutcome } from "../striven/write-gate.js";
+import { itemFieldName, type StrivenWriteGate, type WriteOutcome } from "../striven/write-gate.js";
 
 export interface PriceListLine {
   sku: string;
@@ -262,7 +262,18 @@ export async function applyRun(
       continue;
     }
     const body: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(current)) if (!READ_ONLY.includes(key)) body[key] = value;
+    const unknown: string[] = [];
+    for (const [key, value] of Object.entries(current)) {
+      const name = itemFieldName(key);
+      if (!name) unknown.push(key);
+      else if (!READ_ONLY.includes(name)) body[name] = value;
+    }
+    if (unknown.length) {
+      // A full-record save that left out a field could clear it in Striven: skip instead.
+      row.result = `SKIPPED: Striven returned fields this app does not know (${unknown.join(", ")})`;
+      skipped += 1;
+      continue;
+    }
     body.Cost = row.newCost;
     body.Price = targetPrice;
     const outcome: WriteOutcome = await deps.gate.execute({
