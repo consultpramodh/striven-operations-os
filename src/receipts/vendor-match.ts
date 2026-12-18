@@ -25,6 +25,17 @@ export function normalizeVendorName(name: string): string {
 }
 
 /**
+ * Alias key: the normalized name without trailing store-number words, so
+ * "THE HOME DEPOT #7012" and "Home Depot 1144" both key to "home depot".
+ * Only trailing words containing a digit are dropped; a different store name still differs.
+ */
+export function aliasKey(name: string): string {
+  const words = normalizeVendorName(name).split(" ").filter(Boolean);
+  while (words.length > 1 && /\d/.test(words[words.length - 1] ?? "")) words.pop();
+  return words.join(" ");
+}
+
+/**
  * Finds the Striven vendor for a printed store name. Only an alias a person
  * configured or exactly one same-name vendor resolves automatically; anything
  * else is left for a manager. A vendor is never created here.
@@ -39,8 +50,9 @@ export async function matchVendor(
   }
   const normalized = normalizeVendorName(printedName);
 
+  const key = aliasKey(printedName);
   for (const [alias, id] of Object.entries(aliases)) {
-    if (normalizeVendorName(alias) === normalized) {
+    if (aliasKey(alias) === key) {
       return {
         status: "CONFIRMED",
         searchedName: printedName,

@@ -11,7 +11,7 @@ import { ReceiptStore } from "../src/receipts/store.js";
 import type { ReceiptRecord } from "../src/receipts/types.js";
 import { checkReceipt } from "../src/receipts/validate.js";
 import { PascalCaseReader, searchRows, toPascalKeys } from "../src/striven/casing.js";
-import { matchVendor, normalizeVendorName } from "../src/receipts/vendor-match.js";
+import { aliasKey, matchVendor, normalizeVendorName } from "../src/receipts/vendor-match.js";
 import {
   approveReceipt,
   postReceipt,
@@ -140,6 +140,19 @@ test("vendor matching: alias wins, one exact match resolves, several do not", as
 
   const similar = await matchVendor("Home Depot #7012", {}, searchOnly([{ Id: 78, Name: "Home Hardware" }]));
   assert.equal(similar.status, "CANDIDATES");
+});
+
+test("aliases ignore trailing store numbers but not a different store name", async () => {
+  assert.equal(aliasKey("THE HOME DEPOT #7012"), "home depot");
+  assert.equal(aliasKey("RONA Inc. 61234"), "rona");
+  const aliases = { "home depot": 500, rona: 500 };
+  for (const printed of ["The Home Depot #7012", "HOME DEPOT 1144", "RONA", "Rona inc."]) {
+    const match = await matchVendor(printed, aliases, searchOnly([]));
+    assert.equal(match.status, "CONFIRMED", printed);
+    assert.equal(match.vendor?.id, 500);
+  }
+  const other = await matchVendor("Home Hardware 22", aliases, searchOnly([]));
+  assert.equal(other.status, "NOT_FOUND");
 });
 
 // ---------- bill body ----------

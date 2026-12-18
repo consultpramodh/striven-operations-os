@@ -57,7 +57,9 @@ export function buildBillBody(record: ReceiptRecord, config: ReceiptsConfig): Bi
 
   const txnDate = `${receipt.receiptDate}T00:00:00`;
   const key = receiptIdempotencyKey(record.image.sha256);
-  const label = `Receipt ${record.id}${receipt.referenceNumber ? ` (#${receipt.referenceNumber})` : ""}`;
+  // The printed store name stays on the bill even when the vendor is a catch-all alias.
+  const store = receipt.vendorName?.trim();
+  const label = `Receipt ${record.id}${store ? ` ${store}` : ""}${receipt.referenceNumber ? ` (#${receipt.referenceNumber})` : ""}`;
   const totalCents = toCents(receipt.total);
 
   const lines: BillCreateBody["LineItems"] = [];
