@@ -56,7 +56,9 @@ submit photo -> read with Claude -> checks + vendor match -> NEEDS_REVIEW or REA
    (git-ignored) and fill in Striven IDs:
    - `expenseGlAccountId` (required to post): the expense account receipts are booked to.
    - `taxGlAccountId` (optional): book GST/HST on its own line, for input tax credits.
-     Confirm with your accountant before turning this on.
+     Confirm with your accountant before turning this on. If the chart of accounts has
+     no separate HST-paid (ITC) account, point it at the HST collected liability
+     account: the tax line is then a debit that reduces the HST owing.
    - `apGlAccountId`: only if Striven has more than one Accounts Payable account.
    - `paymentTermId`: leave null to make the bill due on the receipt date.
    - `vendorAliases`: printed store name to Striven vendor ID, for stores whose
