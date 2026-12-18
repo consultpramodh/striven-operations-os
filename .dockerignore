@@ -1,0 +1,11 @@
+node_modules
+.git
+.env
+.env.*
+tenant-manifest
+ops-data
+receipts-data
+deploy
+out
+backups
+tests

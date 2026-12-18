@@ -416,6 +416,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         res.end(data);
         return;
       }
+      if (url.pathname === "/healthz" && req.method === "GET") return send(res, 200, { ok: true });
       if (!url.pathname.startsWith("/api/")) return send(res, 404, { error: "Not found" });
       if (req.method === "POST" && req.headers["x-requested-with"] !== "sos") throw new HttpError(403, "Missing request header");
 

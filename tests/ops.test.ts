@@ -384,6 +384,7 @@ test("web app: sign-in, roles, request header, and a call that becomes a job", a
     assert.equal(page.status, 200);
     assert.match(page.headers.get("content-security-policy") ?? "", /default-src 'self'/);
     assert.equal((await fetch(`${base}/../package.json`)).status, 404);
+    assert.deepEqual(await (await fetch(`${base}/healthz`)).json(), { ok: true });
 
     assert.equal((await call("/api/me")).status, 401);
     assert.equal((await call("/api/login", { name: "Office", pin: "000000" })).status, 401);

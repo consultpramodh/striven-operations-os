@@ -1,0 +1,26 @@
+# Run from this folder: docker compose up -d
+# Needs deploy/.env (copy .env.example; never commit it) and a DNS name pointing at the server.
+services:
+  app:
+    build: ..
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      OPS_DOMAIN: ${OPS_DOMAIN:?set OPS_DOMAIN in deploy/.env, e.g. ops.example.com}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - app
+    restart: unless-stopped
+volumes:
+  caddy-data:

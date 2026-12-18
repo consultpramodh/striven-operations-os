@@ -50,7 +50,7 @@
 
   // ---------- state ----------
   let me = null;
-  const S = { lead: null, rec: null, run: null, job: null, fieldJob: null, date: today(), boardSel: null };
+  const S = { lead: null, rec: null, run: null, job: null, fieldJob: null, date: today(), boardSel: null, fresh: false };
 
   const VIEWS = {
     today: { label: "Today", roles: ["owner", "office"], icon: '<path d="M4 11l8-7 8 7v9H4z" fill="none" stroke="currentColor" stroke-width="2"/>' },
@@ -59,6 +59,7 @@
     field: { label: "My day", roles: ["tech"], icon: '<rect x="7" y="2" width="10" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M11 18h2" stroke="currentColor" stroke-width="2"/>' },
     prices: { label: "Price lists", roles: ["owner", "office"], icon: '<path d="M3 12l9-9h8v8l-9 9z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="8" r="1.6" fill="currentColor"/>' },
     receipts: { label: "Receipts", roles: ["owner", "office", "tech"], icon: '<path d="M6 2h12v20l-3-2-3 2-3-2-3 2z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 7h6M9 11h6M9 15h4" stroke="currentColor" stroke-width="2"/>' },
+    people: { label: "People", roles: ["owner"], icon: '<circle cx="9" cy="8" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18.5 14.5a6.5 6.5 0 0 1 3 5.5" fill="none" stroke="currentColor" stroke-width="2"/>' },
     owner: { label: "Owner", roles: ["owner"], icon: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2" stroke="currentColor" stroke-width="2" fill="none"/>' },
   };
   const allowed = () => Object.keys(VIEWS).filter((k) => VIEWS[k].roles.includes(me.user.role));
@@ -91,7 +92,7 @@
   const VIEW = {};
 
   VIEW.today = async () => {
-    const [leads, receipts] = await Promise.all([api("/api/leads"), api("/api/receipts")]);
+    const [leads, receipts, problems] = await Promise.all([api("/api/leads"), api("/api/receipts"), api("/api/problems")]);
     let board = null;
     try {
       board = await api(`/api/board?date=${today()}`);
@@ -104,10 +105,11 @@
       <p class="sub">${d.toLocaleDateString("en-CA", { weekday: "long", month: "long", day: "numeric" })}${board ? ` · ${booked} jobs booked, ${board.unassigned.length} waiting for a technician` : ""}</p></div>
       <div class="act"><button class="btn" data-act="logout">Sign out</button></div></header>
     <div class="kpis">
-      <a class="kpi hot" href="#calls"><b>${openLeads.length}</b><span>calls to handle</span></a>
+      <a class="kpi ${openLeads.length ? "hot" : ""}" href="#calls"><b>${openLeads.length}</b><span>calls to handle</span></a>
       <a class="kpi" href="#dispatch"><b>${booked ?? "·"}</b><span>jobs today</span></a>
       <a class="kpi" href="#dispatch"><b>${board ? board.unassigned.length : "·"}</b><span>jobs with no technician</span></a>
       <a class="kpi" href="#receipts"><b>${waiting.length}</b><span>receipts waiting</span></a>
+      <a class="kpi ${problems.length ? "hot" : ""}" href="#today"><b>${problems.length}</b><span>Striven problems</span></a>
     </div>
     <div class="grid g2">
       <section class="card"><h2>Today's schedule</h2>${
@@ -116,6 +118,7 @@
           : '<p class="m">The dispatch board needs jobTaskTypeIds in the ops config.</p>'
       }</section>
       <section class="card soft"><h2>Needs you</h2><ul class="list">
+        ${problems.map((p) => `<li><span class="tag bad">Striven</span><div><b>${esc(p.plain)}</b><div class="m">${esc(p.workflow)} · ${esc(p.action)} · ${esc(p.by)} · ${new Date(p.at).toLocaleString("en-CA", { dateStyle: "medium", timeStyle: "short" })}</div>${p.detail ? `<div class="m">${esc(p.detail.slice(0, 200))}</div>` : ""}<button class="btn sm" data-act="pack" data-key="${esc(p.key)}">Mark dealt with</button></div></li>`).join("")}
         ${openLeads.filter((l) => l.extraction?.safety_concern || l.extraction?.urgency === "urgent").map((l) => `<li><span class="tag bad">${l.extraction?.safety_concern ? "Safety" : "Urgent"}</span><div><b>${esc(name(l))}</b><div class="m">${esc(l.extraction?.summary || "")}</div><a href="#calls" data-lead="${l.id}">Open call</a></div></li>`).join("")}
         ${waiting.filter((r) => r.state === "NEEDS_REVIEW" || r.state === "AMBIGUOUS").map((r) => `<li><span class="tag warn">Receipt</span><div><b>${esc(r.store || r.id)}</b><div class="m">${esc(r.issues[0]?.message || r.state)}</div><a href="#receipts" data-rec="${r.id}">Review</a></div></li>`).join("") || ""}
       </ul></section>
@@ -169,15 +172,16 @@
   };
 
   VIEW.dispatch = async () => {
-    const b = await api(`/api/board?date=${S.date}`);
+    const b = await api(`/api/board?date=${S.date}${S.fresh ? "&fresh=1" : ""}`);
+    S.fresh = false;
     const cols = [{ name: "Unassigned", id: "", jobs: b.unassigned }, ...b.byTech.map((c) => ({ name: c.tech.name, id: c.tech.employeeId, jobs: c.jobs }))];
     const sel = S.boardSel;
     const all = [...b.unassigned, ...b.unscheduled, ...b.byTech.flatMap((c) => c.jobs)];
     const selJob = all.find((j) => j.id === sel);
     const card = (j) => `<button class="job" data-job="${j.id}" aria-pressed="${sel === j.id}"><span class="ty">${esc(j.type)}</span><b>${time(j.start)} · ${esc(j.customer || j.title)}</b><span class="m">${esc(j.title)}</span></button>`;
     return `<header class="top"><div><h1>Dispatch</h1><p class="sub">${sel ? `Pick a technician for job ${sel}, or set its time below` : "Select a job, then the technician to give it to"}</p></div>
-      <div class="act"><input type="date" id="bdate" value="${S.date}" aria-label="Day"><button class="btn" data-act="reload">Refresh</button></div></header>
-    ${b.truncated ? '<p class="err">More than 500 open jobs: only the first 500 are shown.</p>' : ""}
+      <div class="act"><input type="date" id="bdate" value="${S.date}" aria-label="Day"><button class="btn" data-act="refresh">Refresh</button></div></header>
+    ${b.truncated ? '<p class="err">The list of open jobs was cut short, so some jobs may be missing. Ask for openTaskStatusIds to be set in the ops config.</p>' : ""}
     <div class="board" style="grid-template-columns:repeat(${cols.length},minmax(170px,1fr))">${cols.map((c) => `<div class="col ${sel ? "drop" : ""}" data-col="${c.id}"><h3>${esc(c.name)}<span class="m">${c.jobs.length}${c.id ? "/" + me.jobsPerTechPerDay : ""}</span></h3>${c.jobs.map(card).join("") || '<span class="m">Nothing here</span>'}</div>`).join("")}</div>
     ${selJob ? `<section class="card" style="margin-top:16px"><h2>Job ${selJob.id}: ${esc(selJob.title)}</h2><div class="row2"><label for="jstart">Starts</label><input type="datetime-local" id="jstart" value="${esc((selJob.start || S.date + "T09:00").slice(0, 16))}"><button class="btn p" data-act="schedule">Set time</button><button class="btn" data-act="deselect">Cancel</button></div></section>` : ""}
     <section class="card soft" style="margin-top:16px"><h2>Assigned, no time set</h2><div class="grid kpis">${b.unscheduled.map(card).join("") || '<span class="m">None</span>'}</div></section>`;
@@ -349,6 +353,25 @@
     </div>`;
   };
 
+  VIEW.people = async () => {
+    const { users, technicians } = await api("/api/users");
+    S.people = users;
+    const roleName = { owner: "Owner", office: "Office", tech: "Technician" };
+    const techName = (id) => technicians.find((t) => t.employeeId === id)?.name;
+    return `<header class="top"><div><h1>People</h1><p class="sub">Who can sign in, and what they can do. Removing someone or changing their PIN signs them out straight away.</p></div></header>
+    <div class="grid g2">
+      <section class="card"><h2>${users.length} people</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th>Striven employee</th><th></th></tr></thead><tbody>${users
+        .map((u) => `<tr><td>${esc(u.name)}</td><td>${roleName[u.role]}</td><td>${u.employeeId ? `${u.employeeId}${techName(u.employeeId) ? "" : ' <span class="tag warn">not on the dispatch board</span>'}` : ""}</td><td>${u.name.toLowerCase() === me.user.name.toLowerCase() ? '<span class="m">You</span>' : `<button class="btn sm" data-act="uremove" data-name="${esc(u.name)}">Remove</button>`}</td></tr>`)
+        .join("")}</tbody></table></div></section>
+      <form class="card stack" id="userform"><h2>Add someone, or change a PIN or role</h2>
+        <label for="uname">Name</label><input id="uname" required maxlength="60" list="unames" autocomplete="off"><datalist id="unames">${users.map((u) => `<option value="${esc(u.name)}">`).join("")}</datalist>
+        <label for="urole">Role</label><select id="urole"><option value="office">Office: calls, dispatch, receipts, price lists</option><option value="tech">Technician: their own jobs and receipts</option><option value="owner">Owner: everything, including people and price changes</option></select>
+        <label for="uemp">Striven employee ID (technicians)</label><input id="uemp" inputmode="numeric" pattern="[0-9]*" list="utechs"><datalist id="utechs">${technicians.map((t) => `<option value="${t.employeeId}">${esc(t.name)}</option>`).join("")}</datalist>
+        <label for="upin">New PIN (6 to 12 digits; leave empty to keep the current one)</label><input id="upin" type="password" inputmode="numeric" pattern="[0-9]{6,12}" autocomplete="new-password">
+        <button class="btn p" type="submit">Save</button></form>
+    </div>`;
+  };
+
   // ---------- actions ----------
   const run = async (fn) => {
     try {
@@ -388,6 +411,16 @@
     const recId = () => S.rec || document.querySelector("[data-rec][aria-pressed=true]")?.dataset.rec;
     switch (d.act) {
       case "reload": return render();
+      case "refresh": S.fresh = true; return render();
+      case "pack": {
+        const note = window.prompt("What was done? For example: checked Striven, it saved.");
+        if (!note || !note.trim()) return;
+        return run(async () => { await api("/api/problems/ack", { key: d.key, note: note.trim() }); toast("Marked as dealt with."); });
+      }
+      case "uremove": {
+        if (!window.confirm(`Remove ${d.name}? They will be signed out straight away.`)) return;
+        return run(async () => { await api("/api/users/remove", { name: d.name }); toast(`${d.name} removed.`); });
+      }
       case "logout": return logout();
       case "confirmid": return run(() => api(`/api/leads/${leadId()}/confirm`, { customerId: Number($("custid").value) }));
       case "newcust": return run(async () => toast(said((await api(`/api/leads/${leadId()}/customer`, {})).outcome)));
@@ -423,6 +456,13 @@
     }
   });
 
+  $("main").addEventListener("input", (ev) => {
+    if (ev.target.id !== "uname") return;
+    const known = (S.people || []).find((u) => u.name.toLowerCase() === ev.target.value.trim().toLowerCase());
+    if (!known) return;
+    $("urole").value = known.role;
+    $("uemp").value = known.employeeId || "";
+  });
   $("main").addEventListener("change", (ev) => {
     const t = ev.target;
     if (t.id === "bdate") {
@@ -447,6 +487,10 @@
   $("main").addEventListener("submit", (ev) => {
     ev.preventDefault();
     const f = ev.target;
+    if (f.id === "userform") {
+      const body = { name: $("uname").value.trim(), role: $("urole").value, pin: $("upin").value, employeeId: $("uemp").value.trim() || undefined };
+      return run(async () => { await api("/api/users", body); toast(`${body.name} saved.`); });
+    }
     if (f.id === "leadform") {
       return run(async () => {
         const lead = await api("/api/leads", { source: $("lsrc").value, text: $("ltext").value });
@@ -489,6 +533,11 @@
     $("login").hidden = false;
   }
   async function logout() {
+    const unsent = queue().length;
+    if (unsent) {
+      flush();
+      return toast(`${unsent} ${unsent === 1 ? "change has" : "changes have"} not been sent yet. Get signal and wait for "Online" before signing out.`);
+    }
     await api("/api/logout", {}).catch(() => {});
     me = null;
     showLogin();

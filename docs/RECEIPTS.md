@@ -81,9 +81,10 @@ Live Striven answers in camelCase although the published spec shows PascalCase. 
 go through `PascalCaseReader` (`src/striven/casing.ts`), and a search response without a `Data`
 array stops the workflow instead of reading as "no results".
 
-Because this repo is public, the one-time workflow `.github/workflows/live-receipts-readiness.yml`
-encrypts the report with `ops/receipts-readiness/report-key.pub.pem` (AES-256 plus RSA-OAEP) and
-commits only the ciphertext to `out/receipts-readiness/`. The private key is never in Git.
+Because this repo is public, the one-time workflow that ran this check encrypted the report with
+`ops/receipts-readiness/report-key.pub.pem` (AES-256 plus RSA-OAEP) and committed only the ciphertext
+to `out/receipts-readiness/`. The private key is never in Git. The workflow was removed once the
+receipts config was filled in; restore it from Git history to run the check again in CI.
 
 ## Commands
 

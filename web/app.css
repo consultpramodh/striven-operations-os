@@ -41,7 +41,7 @@ h2{font-size:19px;margin:0 0 12px;font-weight:700}
 .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .card{border:1px solid var(--line);border-radius:14px;padding:18px;background:var(--bg)}
 .soft{background:var(--soft);border-color:transparent}
-.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
 .kpi{background:var(--soft);border-radius:14px;padding:16px;text-decoration:none;color:inherit;display:block}
 .kpi b{display:block;font-size:34px;line-height:1.1;font-weight:800}
 .kpi span{color:var(--mute);font-size:14px}
@@ -130,3 +130,4 @@ input[type=date],input[type=datetime-local],input[type=number]{border:1px solid 
 .chk span{flex:1}
 .queue{font-size:13px;color:var(--warn);font-weight:600}
 td input[type=checkbox]{width:20px;height:20px;accent-color:var(--acc)}
+.btn.sm{padding:6px 10px;font-size:13px;margin-top:6px}

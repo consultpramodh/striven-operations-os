@@ -12,13 +12,14 @@ A small web app, served by `src/server/main.ts`, that runs calls and leads, disp
    | --- | --- |
    | `technicians` | `[{ "employeeId": 123, "name": "Marc" }]`. Striven employee IDs of the people on the dispatch board. |
    | `jobTaskTypeIds` | Task types that count as field jobs (service, install, and so on). |
+   | `openTaskStatusIds` | Task statuses that count as open, such as Open and On Hold. Striven then filters the board's search, so no open job is missed however many finished tasks there are. Without it, the board reads newest first and warns if the list is cut short. |
    | `serviceTaskTypeId` | Task type for a new service call created from a lead. |
    | `quoteOpportunityTypeId` | Opportunity type for a new quote request. |
    | `jobsPerTechPerDay` | Daily capacity shown on the board (default 4). |
    | `pricing.rule` | `keep-margin` keeps each item's current margin, `markup` applies `markupPercent` to cost, `cost-only` changes cost and leaves the sell price. |
    | `priceChangeReviewPercent` | Cost changes bigger than this are held for review (default 15). |
 
-4. Add people. PINs are 6 to 12 digits and are stored hashed in `tenant-manifest/users.json` (mode 0600, never committed):
+4. Add the first owner from the command line. After that, the owner manages everyone on the **People** screen. PINs are 6 to 12 digits and are stored hashed in `tenant-manifest/users.json` (mode 0600, never committed):
 
    ```bash
    npm run ops:user -- add "Owner name" owner --pin 123456
@@ -26,7 +27,45 @@ A small web app, served by `src/server/main.ts`, that runs calls and leads, disp
    npm run ops:user -- list
    ```
 
-5. Start: `npm run ops:server`, then open `http://127.0.0.1:8787`. Set `HOST=0.0.0.0` only behind HTTPS (a reverse proxy or tunnel); the sign-in cookie is marked Secure off localhost.
+   The command line and the People screen both edit the same file. If you use the command line while the server is running, restart the server.
+
+5. Try it on one computer: `npm run ops:server`, then open `http://127.0.0.1:8787`.
+
+## Host it for the team
+
+Technicians' phones need an HTTPS address. `deploy/` runs the app and [Caddy](https://caddyserver.com), which gets and renews the certificate automatically.
+
+1. On a small Linux server with Docker, point a DNS name (for example `ops.yourdomain.ca`) at it and open ports 80 and 443.
+2. Copy `.env.example` to `deploy/.env`, fill it in, and set `OPS_DOMAIN` to that name.
+3. Put the private files in `deploy/data/tenant-manifest/`: `users.json`, `ops.config.json` and `receipts.config.json`.
+4. `cd deploy && docker compose up -d`. The app keeps its data in `deploy/data/`. `/healthz` answers `{"ok":true}` for uptime monitoring.
+
+The sign-in cookie is marked Secure whenever the app is not on localhost, so it only works over HTTPS.
+
+## Backups
+
+`scripts/backup.sh` makes an encrypted copy of `deploy/data/`: leads, price runs, the field and audit records, receipt photos, users and config. Striven is the system of record and is not copied.
+
+1. Make a backup key pair on a computer you trust, and keep the private key off the server:
+   ```bash
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out backup-key.pem
+   openssl pkey -in backup-key.pem -pubout -out backup-key.pub.pem
+   ```
+2. Copy only `backup-key.pub.pem` to the server, and run the backup daily from cron:
+   ```
+   15 2 * * * cd /srv/cf-ops && BACKUP_PUBLIC_KEY=/srv/cf-ops/backup-key.pub.pem BACKUP_DIR=/srv/backups scripts/backup.sh
+   ```
+3. Copy `/srv/backups` somewhere off the server as well. Backups older than 30 days are removed (`KEEP_DAYS`).
+4. To restore: `scripts/restore.sh cf-ops-<date>.tar backup-key.pem restored-data`. It always writes to a new folder, never over live data.
+
+## Alerts and problems
+
+Set `ALERT_WEBHOOK_URL` to an incoming-webhook URL from Slack, a Microsoft Teams workflow or Google Chat. The app posts there:
+
+- as soon as a call is read as a gas smell, CO alarm or fire risk, with the caller's name and number;
+- whenever a Striven change is refused, unclear or blocked.
+
+The same Striven problems show under **Needs you** on the Today screen until someone marks each one dealt with and says what they did. An unclear result means: check Striven before trying again.
 
 ## Roles
 
@@ -36,7 +75,9 @@ A small web app, served by `src/server/main.ts`, that runs calls and leads, disp
 | `office` | Today, calls, dispatch, price lists (compare only), receipts including approval and posting. |
 | `tech` | Their own jobs and checklists, and snapping receipts. Requires `--employee`. |
 
-Five wrong PINs lock a name for 15 minutes. Sessions last 12 hours.
+Five wrong PINs lock a name for 15 minutes, and a restart does not clear the lockout. Sessions last 12 hours. Removing someone, or changing their PIN or role, signs them out straight away. The app always keeps at least one owner.
+
+A technician cannot sign out while the phone still holds changes that have not been sent.
 
 ## Writes are off until switched on
 

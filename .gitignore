@@ -18,3 +18,8 @@ receipts-data/
 
 # Operations app runtime data (leads, field ledger, price runs, audit ledger)
 ops-data/
+
+# Deployed server data, its env file and backups
+deploy/data/
+deploy/.env
+backups/
