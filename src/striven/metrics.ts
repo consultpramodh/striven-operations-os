@@ -1,6 +1,6 @@
 export interface ApiRequestMetric {
   at: string;
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "PATCH" | "DELETE";
   path: string;
   status: number;
   durationMs: number;
