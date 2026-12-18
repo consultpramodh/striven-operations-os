@@ -10,6 +10,7 @@ import type { ReceiptExtraction } from "../src/receipts/extraction-schema.js";
 import { ReceiptStore } from "../src/receipts/store.js";
 import type { ReceiptRecord } from "../src/receipts/types.js";
 import { checkReceipt } from "../src/receipts/validate.js";
+import { PascalCaseReader, searchRows, toPascalKeys } from "../src/striven/casing.js";
 import { matchVendor, normalizeVendorName } from "../src/receipts/vendor-match.js";
 import {
   approveReceipt,
@@ -296,17 +297,51 @@ class FakeExtractor implements ReceiptExtractor {
   }
 }
 
+/** Live Striven answers in camelCase although the spec says PascalCase. */
+function camel(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(camel);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k.charAt(0).toLowerCase() + k.slice(1), camel(v)]));
+  }
+  return value;
+}
+
+test("casing: camelCase responses read as PascalCase, and an unknown shape fails closed", () => {
+  assert.deepEqual(toPascalKeys({ totalCount: 1, data: [{ id: 5, vendor: { id: 7 } }] }), {
+    TotalCount: 1,
+    Data: [{ Id: 5, Vendor: { Id: 7 } }],
+  });
+  assert.throws(() => searchRows({ results: [] }, "bill search"), /no Data array/);
+});
+
+test("vendor matching works against a camelCase response", async () => {
+  const live = new PascalCaseReader({
+    get: async () => {
+      throw new Error("unexpected GET");
+    },
+    search: async <T>() => camel({ TotalCount: 1, Data: [{ Id: 77, Name: "Home Depot" }] }) as T,
+  });
+  const match = await matchVendor("Home Depot", {}, live);
+  assert.equal(match.status, "EXACT");
+  assert.equal(match.vendor?.id, 77);
+});
+
+/** A fake Striven that answers in live camelCase, read through the production normaliser. */
 function fakeStriven(bills: Array<{ Id: number; Memo: string; TotalAmount: number }>): StrivenReader {
+  return new PascalCaseReader(rawStriven(bills));
+}
+
+function rawStriven(bills: Array<{ Id: number; Memo: string; TotalAmount: number }>): StrivenReader {
   return {
     get: async <T>(path: string) => {
-      if (path === "/v1/vendors/77") return { Id: 77, Name: "Home Depot" } as T;
+      if (path === "/v1/vendors/77") return camel({ Id: 77, Name: "Home Depot" }) as T;
       const bill = bills.find((row) => path === `/v1/bills/${row.Id}`);
-      if (bill) return { Id: bill.Id, Memo: bill.Memo, BillTotal: bill.TotalAmount, Vendor: { Id: 77 }, TxnDate: `${TODAY}T00:00:00` } as T;
+      if (bill) return camel({ Id: bill.Id, Memo: bill.Memo, BillTotal: bill.TotalAmount, Vendor: { Id: 77 }, TxnDate: `${TODAY}T00:00:00` }) as T;
       throw new Error(`unexpected GET ${path}`);
     },
     search: async <T>(path: string) => {
-      if (path === "/v1/vendors/search") return { TotalCount: 1, Data: [{ Id: 77, Name: "Home Depot" }] } as T;
-      if (path === "/v1/bills/search") return { TotalCount: bills.length, Data: bills } as T;
+      if (path === "/v1/vendors/search") return camel({ TotalCount: 1, Data: [{ Id: 77, Name: "Home Depot" }] }) as T;
+      if (path === "/v1/bills/search") return camel({ TotalCount: bills.length, Data: bills }) as T;
       throw new Error(`unexpected search ${path}`);
     },
   };
@@ -343,7 +378,7 @@ test("end to end: submit, approve by someone else, dry run, then post once", asy
   const fetchMock = mockFetch(async (_url, init) => {
     const body = JSON.parse(String(init?.body)) as { Memo: string };
     bills.push({ Id: 900, Memo: body.Memo, TotalAmount: 113 });
-    return new Response(JSON.stringify({ Id: 900 }), { status: 200 });
+    return new Response(JSON.stringify({ id: 900 }), { status: 200 });
   });
   try {
     const live = await postReceipt(submitted, "Office Manager", { store, config, reader, gate: gate(dir, LIVE) });
@@ -390,4 +425,43 @@ test("an AMBIGUOUS post is resolved only against a bill carrying this receipt's 
   await assert.rejects(() => resolveAmbiguous(submitted, "Office Manager", { notCreated: true }, { store, reader }), /carries this receipt's marker/);
   await resolveAmbiguous(submitted, "Office Manager", { billId: 901 }, { store, reader });
   assert.equal(submitted.state, "POSTED");
+});
+
+// ---------- live readiness check (run against a fake) ----------
+
+test("readiness: reads vendors, bills and GL accounts in camelCase and groups GL accounts", async () => {
+  const { runReadiness } = await import("../src/receipts/readiness.js");
+  const reader = new PascalCaseReader({
+    get: async <T>(path: string) => {
+      if (path === "/v1/bills/5") return camel({ BillTotal: 10, Memo: "", TxnDate: "2026-12-01", Vendor: { Id: 77 } }) as T;
+      if (path === "/v1/payment-terms") return camel([{ Id: 1, Name: "Net 30" }]) as T;
+      throw new Error(`unexpected GET ${path}`);
+    },
+    search: async <T>(path: string) => {
+      if (path === "/v1/vendors/search") return camel({ TotalCount: 1, Data: [{ Id: 77, Name: "Home Depot" }] }) as T;
+      if (path === "/v1/bills/search") {
+        return camel({ TotalCount: 1, Data: [{ Id: 5, Memo: "", TotalAmount: 10, Vendor: { Id: 77 }, DateCreated: "2026-12-01" }] }) as T;
+      }
+      if (path === "/v1/gl-accounts/search") {
+        return camel({
+          TotalCount: 3,
+          Data: [
+            { Id: 501, AccountName: "Shop Supplies", AccountType: { Id: 1, Name: "Expense" }, Active: true },
+            { Id: 220, AccountName: "GST/HST Paid", AccountType: { Id: 2, Name: "Other Current Liability" }, Active: true },
+            { Id: 200, AccountName: "Accounts Payable", AccountType: { Id: 3, Name: "Accounts Payable" }, Active: true },
+          ],
+        }) as T;
+      }
+      throw new Error(`unexpected search ${path}`);
+    },
+  });
+  process.env.RECEIPTS_CONFIG = "/nonexistent/receipts.config.json";
+  const { checks, report } = await runReadiness(reader);
+  delete process.env.RECEIPTS_CONFIG;
+  const failedCritical = checks.filter((item) => item.critical && !item.ok).map((item) => item.name);
+  assert.deepEqual(failedCritical, []);
+  const gl = report.glAccounts as Record<string, Array<{ id: number }>>;
+  assert.deepEqual(gl.expense?.map((a) => a.id), [501]);
+  assert.deepEqual(gl.tax?.map((a) => a.id), [220]);
+  assert.deepEqual(gl.payable?.map((a) => a.id), [200]);
 });

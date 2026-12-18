@@ -66,6 +66,23 @@ submit photo -> read with Claude -> checks + vendor match -> NEEDS_REVIEW or REA
    to look up GL accounts, **Chart Of Accounts - Read**.
 3. Run the dry run end to end on a few real receipts before turning writes on.
 
+## Live readiness check (read-only)
+
+`npm run receipts:readiness` checks, against live Striven and without writing anything, that the
+credentials can read vendors, bill search, bill detail, active GL accounts and payment terms, and
+that the responses carry the fields the workflow uses (`Memo`, `TotalAmount`, `BillTotal`,
+`TxnDate`, `Vendor.Id`). If `tenant-manifest/receipts.config.json` exists, it also confirms each
+configured GL account and vendor alias is real. stdout shows only pass/fail per check; vendor
+names and GL accounts (grouped as expense, COGS, payable, tax) go to `out/receipts-readiness.json`.
+
+Live Striven answers in camelCase although the published spec shows PascalCase. All receipts reads
+go through `PascalCaseReader` (`src/striven/casing.ts`), and a search response without a `Data`
+array stops the workflow instead of reading as "no results".
+
+Because this repo is public, the one-time workflow `.github/workflows/live-receipts-readiness.yml`
+encrypts the report with `ops/receipts-readiness/report-key.pub.pem` (AES-256 plus RSA-OAEP) and
+commits only the ciphertext to `out/receipts-readiness/`. The private key is never in Git.
+
 ## Commands
 
 ```bash

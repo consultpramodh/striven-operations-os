@@ -1,3 +1,4 @@
+import { searchRows } from "../striven/casing.js";
 import type { VendorMatch, VendorRef } from "./types.js";
 
 /** Read-only lookups the matcher needs; satisfied by StrivenReadOnlyClient. */
@@ -5,9 +6,9 @@ export interface VendorSearchClient {
   search<T>(path: string, body: Record<string, unknown>): Promise<T>;
 }
 
-interface VendorSearchResponse {
-  TotalCount?: number;
-  Data?: Array<{ Id?: number; Name?: string | null }>;
+interface VendorSearchRow {
+  Id?: number;
+  Name?: string | null;
 }
 
 const LEGAL_SUFFIXES = new Set(["inc", "ltd", "llc", "corp", "co", "limited", "incorporated", "the"]);
@@ -52,12 +53,13 @@ export async function matchVendor(
 
   // Search by the first significant word so "Home Depot #7012" still finds "The Home Depot".
   const searchTerm = normalized.split(" ")[0] ?? normalized;
-  const response = await client.search<VendorSearchResponse>("/v1/vendors/search", {
+  const response = await client.search<unknown>("/v1/vendors/search", {
     Name: searchTerm,
     PageIndex: 0,
     PageSize: 25,
   });
-  const found: VendorRef[] = (response.Data ?? [])
+  const found: VendorRef[] = searchRows<VendorSearchRow>(response, "vendor search")
+    .rows
     .filter((row): row is { Id: number; Name: string } => typeof row.Id === "number" && typeof row.Name === "string")
     .map((row) => ({ id: row.Id, name: row.Name }));
 

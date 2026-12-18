@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 import { loadConfig } from "../config/env.js";
 import { StrivenTokenManager } from "../striven/auth.js";
+import { PascalCaseReader } from "../striven/casing.js";
 import { StrivenReadOnlyClient } from "../striven/client.js";
 import { ApiMeter } from "../striven/metrics.js";
 import { AuditLedger, StrivenWriteGate, switchesFromEnv } from "../striven/write-gate.js";
@@ -174,7 +175,7 @@ async function main(): Promise<void> {
   const app = loadConfig();
   const meter = new ApiMeter();
   const tokens = new StrivenTokenManager(app.strivenBaseUrl, app.strivenClientId, app.strivenClientSecret);
-  const reader = new StrivenReadOnlyClient(app.strivenBaseUrl, tokens, meter);
+  const reader = new PascalCaseReader(new StrivenReadOnlyClient(app.strivenBaseUrl, tokens, meter));
 
   if (command === "submit") {
     const record = await submitReceipt({

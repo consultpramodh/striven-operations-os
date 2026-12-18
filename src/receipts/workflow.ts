@@ -1,3 +1,4 @@
+import { searchRows, toPascalKeys } from "../striven/casing.js";
 import type { StrivenWriteGate, WriteOutcome } from "../striven/write-gate.js";
 import { buildBillBody, idempotencyMarker, receiptIdempotencyKey } from "./bill-draft.js";
 import type { ReceiptsConfig } from "./config.js";
@@ -13,11 +14,12 @@ import type {
 import { checkReceipt, effectiveReceipt, hasBlockingIssue, toCents } from "./validate.js";
 import { matchVendor } from "./vendor-match.js";
 
-/** Read-only Striven access: satisfied by StrivenReadOnlyClient. */
-export interface StrivenReader {
-  get<T>(path: string): Promise<T>;
-  search<T>(path: string, body: Record<string, unknown>): Promise<T>;
-}
+/**
+ * Read-only Striven access. Pass a PascalCaseReader around StrivenReadOnlyClient:
+ * the code below reads fields in the spec's PascalCase.
+ */
+export type { StrivenReadApi as StrivenReader } from "../striven/casing.js";
+import type { StrivenReadApi as StrivenReader } from "../striven/casing.js";
 
 export class WorkflowError extends Error {
   constructor(message: string) {
@@ -243,14 +245,14 @@ export async function findExistingBills(
   const rows: BillSearchRow[] = [];
   const pageSize = 100;
   for (let page = 0; page < MAX_BILL_SEARCH_PAGES; page += 1) {
-    const result = await reader.search<{ TotalCount?: number; Data?: BillSearchRow[] }>("/v1/bills/search", {
+    const result = await reader.search<unknown>("/v1/bills/search", {
       ...filter,
       PageIndex: page,
       PageSize: pageSize,
     });
-    const data = result.Data ?? [];
+    const { rows: data, totalCount } = searchRows<BillSearchRow>(result, "bill search");
     rows.push(...data);
-    if (data.length < pageSize || rows.length >= (result.TotalCount ?? 0)) break;
+    if (data.length < pageSize || rows.length >= (totalCount ?? 0)) break;
     if (page === MAX_BILL_SEARCH_PAGES - 1) {
       throw new WorkflowError("Too many bills to search for duplicates; post this receipt in Striven by hand.");
     }
@@ -307,7 +309,7 @@ export async function postReceipt(
     approvedBy: record.approval.by,
     searchBeforeCreate: async () => ({ existingId: (await findExistingBills(record, deps.reader)).markedBillId }),
     createdId: (response) => {
-      const id = (response as { Id?: unknown } | null)?.Id;
+      const id = (toPascalKeys(response) as { Id?: unknown } | null)?.Id;
       return typeof id === "number" && Number.isInteger(id) && id > 0 ? id : null;
     },
     verify: async (billId) => {

@@ -15,7 +15,8 @@
     "verify:stage0": "npm run verify:static && npm run discovery",
     "live:metadata": "node --import tsx src/discovery/live-metadata.ts",
     "live:relationship": "node --import tsx src/discovery/live-relationship.ts",
-    "receipts": "node --import tsx src/receipts/cli.ts"
+    "receipts": "node --import tsx src/receipts/cli.ts",
+    "receipts:readiness": "node --import tsx src/receipts/readiness.ts"
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
