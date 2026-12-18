@@ -326,6 +326,9 @@ test("casing: camelCase responses read as PascalCase, and an unknown shape fails
     Data: [{ Id: 5, Vendor: { Id: 7 } }],
   });
   assert.throws(() => searchRows({ results: [] }, "bill search"), /no Data array/);
+  assert.deepEqual(searchRows({ TotalCount: 0, Data: null }, "bill search"), { rows: [], totalCount: 0 });
+  assert.throws(() => searchRows({ TotalCount: 3, Data: null }, "bill search"), /no Data array/);
+  assert.throws(() => searchRows({ Data: null }, "bill search"), /no Data array/);
 });
 
 test("vendor matching works against a camelCase response", async () => {

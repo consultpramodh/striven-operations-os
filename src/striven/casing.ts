@@ -38,6 +38,11 @@ export class PascalCaseReader implements StrivenReadApi {
 /** The `Data` array of a search envelope, or an error when the shape is not recognised. */
 export function searchRows<T>(envelope: unknown, what: string): { rows: T[]; totalCount: number | undefined } {
   const object = envelope as { Data?: unknown; TotalCount?: unknown } | null;
+  // Striven answers an empty search as { TotalCount: 0, Data: null }. Only an explicit zero
+  // count makes a missing list mean "no results"; anything else still stops.
+  if (object && object.TotalCount === 0 && (object.Data === null || object.Data === undefined)) {
+    return { rows: [], totalCount: 0 };
+  }
   if (!object || !Array.isArray(object.Data)) {
     throw new Error(`Unexpected ${what} response from Striven: no Data array. Stopping rather than assuming no results.`);
   }

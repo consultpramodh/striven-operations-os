@@ -179,11 +179,20 @@ export async function runOpsReadiness(reader: StrivenReadApi): Promise<{ checks:
     const usage: Array<{ id: number; name: string; active: boolean; total: number | null; latestCreated: string | null }> = [];
     const assignees: Record<string, Record<string, number>> = {};
     await check("task type usage and recent assignees", false, async () => {
+      const failed: number[] = [];
       for (const type of taskTypes.filter((t) => t.id > 0)) {
-        const { rows, totalCount } = searchRows<Row>(
-          await reader.search<unknown>("/v2/tasks/search", { Type: [type.id], SortExpression: "DateCreated", SortOrder: 2, PageIndex: 0, PageSize: 20 }),
-          "task search",
-        );
+        let found: { rows: Row[]; totalCount: number | undefined };
+        try {
+          found = searchRows<Row>(
+            await reader.search<unknown>("/v2/tasks/search", { Type: [type.id], SortExpression: "DateCreated", SortOrder: 2, PageIndex: 0, PageSize: 20 }),
+            "task search",
+          );
+        } catch (error) {
+          failed.push(type.id);
+          report[`error:task type ${type.id}`] = error instanceof Error ? error.message : String(error);
+          continue;
+        }
+        const { rows, totalCount } = found;
         usage.push({ id: type.id, name: type.name, active: type.active !== false, total: totalCount ?? null, latestCreated: typeof rows[0]?.DateCreated === "string" ? rows[0].DateCreated.slice(0, 10) : null });
         if (type.active === false) continue;
         const counts: Record<string, number> = {};
@@ -196,7 +205,7 @@ export async function runOpsReadiness(reader: StrivenReadApi): Promise<{ checks:
         }
         if (Object.keys(counts).length) assignees[String(type.id)] = counts;
       }
-      return { value: undefined };
+      return { value: undefined, ok: failed.length === 0, note: failed.length ? `${failed.length} types could not be read` : undefined };
     });
     report.taskTypeUsage = usage;
     report.recentAssigneesByTaskType = assignees;
@@ -204,11 +213,17 @@ export async function runOpsReadiness(reader: StrivenReadApi): Promise<{ checks:
   if (oppTypes?.length) {
     const counts: Array<{ id: number; name: string; total: number | null }> = [];
     await check("opportunity type usage", false, async () => {
+      let failed = 0;
       for (const type of oppTypes) {
-        const { totalCount } = searchRows<Row>(await reader.search<unknown>("/v1/opportunities/search", { OpportunityTypeId: type.id, PageIndex: 0, PageSize: 1 }), "opportunity search");
-        counts.push({ id: type.id, name: type.name, total: totalCount ?? null });
+        try {
+          const { totalCount } = searchRows<Row>(await reader.search<unknown>("/v1/opportunities/search", { OpportunityTypeId: type.id, PageIndex: 0, PageSize: 1 }), "opportunity search");
+          counts.push({ id: type.id, name: type.name, total: totalCount ?? null });
+        } catch (error) {
+          failed += 1;
+          report[`error:opportunity type ${type.id}`] = error instanceof Error ? error.message : String(error);
+        }
       }
-      return { value: undefined };
+      return { value: undefined, ok: failed === 0, note: failed ? `${failed} types could not be read` : undefined };
     });
     report.opportunityTypeUsage = counts;
   }
