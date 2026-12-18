@@ -1,0 +1,11 @@
+{
+  "currency": "CAD",
+  "expenseGlAccountId": null,
+  "taxGlAccountId": null,
+  "apGlAccountId": null,
+  "paymentTermId": null,
+  "maxReceiptAgeDays": 90,
+  "reviewAboveAmount": 1000,
+  "allowSelfApproval": false,
+  "vendorAliases": {}
+}

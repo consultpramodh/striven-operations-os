@@ -215,3 +215,22 @@ A direct read of:
 returned HTTP 404, while `GET /v1/Tasks/types` returned HTTP 200.
 
 Stage 0E therefore treats Task Type ID `0` as a non-addressable sentinel for type-specific custom-field enumeration. It is preserved as schema evidence but excluded from calls to `/v1/Tasks/types/{id}/custom-fields`.
+
+
+## Bills, vendors and GL accounts contract — 2026-12-18
+
+Source: public Striven OpenAPI document `https://api.striven.com/swagger/v1/swagger.json`.
+Evidence class: `verified-official-docs`. Not yet exercised against the live tenant.
+
+| Operation | Use | Notes |
+| --- | --- | --- |
+| `POST /v1/vendors/search` | Vendor match (read) | Filters include `Name`, `Number`, `Status`; result has `Id`, `Name`, `Status`. |
+| `GET /v1/vendors/{id}` | Confirm a manager-picked vendor (read) | |
+| `POST /v1/bills/search` | Duplicate and idempotency check (read) | Filters: `VendorId`, `Number`, `DueDateRange`, `DateCreatedRange` (`DateFrom`/`DateTo`), `LastUpdatedDateRange`, `WithOpenBalanceOnly`. Result: `Id`, `Number`, `DueDate`, `Vendor`, `Status`, `Memo`, `TotalAmount`, `OpenBalance`, `DateCreated`. **No `ReferenceNumber` filter or field**, so idempotency uses a marker in `Memo`. |
+| `GET /v1/bills/{id}` | Post-write verification (read) | Returns `Vendor`, `Memo`, `BillTotal`, `TxnDate`. |
+| `POST /v1/bills` | Create bill (write, R4) | **"Creates new or updates existing bill"**: a body with `Id` is a full update, so the write gate refuses any body with `Id`. Required: `TxnDate`, `Vendor`, `LineItems`, plus `DueDate` or `PaymentTerm`. Expense lines need `GLAccount`, `Qty`, `Cost`. `APGLAccount` is required only with more than one AP account. Permission: Bills - Read & Write. |
+| `POST /v1/bills/{id}/attachments` | Attach receipt photo | multipart/form-data; **field name not documented: Not verified**, so not used. |
+| `POST /v1/gl-accounts/search` | Look up GL account IDs for config | Filters `AccountTypeId`, `AccountName`, `Active`. |
+
+Writes through `POST /v1/bills` are behind the write gate (`src/striven/write-gate.ts`),
+off by default (`SOS_WRITES_ENABLED`, `SOS_WRITE_WORKFLOWS`). See `docs/RECEIPTS.md`.

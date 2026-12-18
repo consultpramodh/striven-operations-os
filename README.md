@@ -44,3 +44,10 @@ The first milestone is a read-only Tenant Discovery Engine that:
 Current verified surfaces include the officially documented `POST /v1/Tasks/Search` plus read-only Customer/Contact/Assignment endpoints previously exercised in the earlier live prototype. Remaining Phase-1 routes stay blocked until independently verified.
 
 See `docs/V1_SCOPE.md`, `docs/ARCHITECTURE.md`, and `docs/API_EVIDENCE.md`.
+
+## Stage 1 — Receipts to Striven bills
+
+The first controlled write workflow: receipt photo → Claude reads it → checks and
+vendor match → manager approval → `POST /v1/bills` through the single write gate.
+Writes are off by default; `post` is a dry run until `SOS_WRITES_ENABLED=true` and
+`SOS_WRITE_WORKFLOWS=receipts`. See `docs/RECEIPTS.md`.

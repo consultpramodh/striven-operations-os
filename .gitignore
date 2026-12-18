@@ -12,3 +12,6 @@ coverage/
 tenant-manifest/*
 !tenant-manifest/.gitkeep
 secrets/
+
+# Receipt photos, review queue and write audit ledger (tenant financial data)
+receipts-data/
