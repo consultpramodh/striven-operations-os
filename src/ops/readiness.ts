@@ -139,14 +139,38 @@ export async function runOpsReadiness(reader: StrivenReadApi): Promise<{ checks:
   // Task statuses seen across recent tasks: dispatch hides done/complete/cancel/closed.
   await check("task statuses sampled", false, async () => {
     const { rows } = await allPages<Row>(reader, "/v2/tasks/search", {}, "task search");
-    const counts: Record<string, number> = {};
+    const counts: Record<string, { ids: number[]; count: number }> = {};
     for (const row of rows.slice(0, 2000)) {
-      const name = String((row.Status as { Name?: unknown } | undefined)?.Name ?? "(none)");
-      counts[name] = (counts[name] ?? 0) + 1;
+      const status = row.Status as { Id?: unknown; Name?: unknown } | undefined;
+      const name = String(status?.Name ?? "(none)");
+      const entry = (counts[name] ??= { ids: [], count: 0 });
+      entry.count += 1;
+      if (typeof status?.Id === "number" && !entry.ids.includes(status.Id)) entry.ids.push(status.Id);
     }
     report.taskStatuses = counts;
     return { value: undefined };
   });
+
+  // The board's filters: task types and statuses as plain ID lists.
+  if (taskTypes?.length) {
+    const typeId = taskTypes.find((t) => t.active !== false && t.id > 0)?.id;
+    if (typeId !== undefined) {
+      await check("tasks/search filters by Type ID list", true, async () => {
+        const { rows } = searchRows<Row>(await reader.search<unknown>("/v2/tasks/search", { Type: [typeId], PageIndex: 0, PageSize: 50 }), "task search");
+        const wrong = rows.filter((row) => (row.Type as { Id?: unknown } | undefined)?.Id !== typeId).length;
+        return { value: undefined, ok: wrong === 0, note: wrong ? `${wrong} of ${rows.length} rows had another type` : rows.length ? undefined : "no rows to confirm" };
+      });
+    }
+    const statuses = report.taskStatuses as Record<string, { ids: number[] }> | undefined;
+    const openId = statuses?.Open?.ids[0];
+    if (openId !== undefined) {
+      await check("tasks/search filters by Status ID list", true, async () => {
+        const { rows } = searchRows<Row>(await reader.search<unknown>("/v2/tasks/search", { Status: [openId], PageIndex: 0, PageSize: 50 }), "task search");
+        const wrong = rows.filter((row) => (row.Status as { Id?: unknown } | undefined)?.Id !== openId).length;
+        return { value: undefined, ok: wrong === 0, note: wrong ? `${wrong} of ${rows.length} rows had another status` : undefined };
+      });
+    }
+  }
 
   // Items: price lists search by ItemNumber and re-read the full item before saving.
   const firstItem = await check("items/search readable", true, async () => {

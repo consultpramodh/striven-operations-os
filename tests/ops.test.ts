@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import { buildBoard, moveJob, scheduleJob, type Job } from "../src/dispatch/board.js";
+import { buildBoard, loadOpenJobs, moveJob, scheduleJob, type Job } from "../src/dispatch/board.js";
 import { checklist, completeJob, FieldLedger, jobsFor, tickItem } from "../src/field/jobs.js";
 import { createCustomer, createOpportunity, createServiceTask, receiveLead } from "../src/leads/workflow.js";
 import type { LeadExtractor } from "../src/leads/extract.js";
@@ -419,6 +419,25 @@ test("ops readiness reads type, employee and record shapes and keeps no emails",
   } finally {
     if (previous === undefined) delete process.env.OPS_CONFIG;
     else process.env.OPS_CONFIG = previous;
+    restore();
+  }
+});
+
+test("dispatch: open jobs are searched by type and status ID lists, and closed or other-type tasks stay off", async () => {
+  const f = fakeStriven();
+  const base = f.tasks.get(901) as Rec;
+  f.tasks.set(950, { ...base, Id: 950, Title: "Old install", Status: { Id: 3, Name: "Done" }, Assignments: [], Checklist: [] } as never);
+  f.tasks.set(951, { ...base, Id: 951, Title: "Warehouse", Type: { Id: 99, Name: "Warehouse Tasks" }, Assignments: [], Checklist: [] } as never);
+  f.tasks.set(952, { ...base, Id: 952, Title: "Waiting on parts", Status: { Id: 4, Name: "On Hold" }, Assignments: [], Checklist: [] } as never);
+  const restore = install(f);
+  try {
+    const { reader } = await world();
+    const all = await loadOpenJobs(reader, config);
+    assert.deepEqual(all.jobs.map((j) => j.id).sort(), [900, 901, 902, 952]);
+    assert.equal(all.truncated, false);
+    const openOnly = await loadOpenJobs(reader, { ...config, openTaskStatusIds: [1] });
+    assert.deepEqual(openOnly.jobs.map((j) => j.id).sort(), [900, 901, 902]);
+  } finally {
     restore();
   }
 });

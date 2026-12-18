@@ -41,7 +41,9 @@ interface TaskDetail {
 }
 
 const CLOSED = /done|complete|cancel|closed/i;
-const MAX_PAGES = 5;
+const MAX_PAGES = 10;
+const PAGE_SIZE = 500;
+const MAX_OPEN_JOBS = 600;
 
 /** "2026-12-18" in local time, never via toISOString. */
 export function localDay(date: Date = new Date()): string {
@@ -79,7 +81,13 @@ export function toJob(detail: TaskDetail): Job | null {
   };
 }
 
-/** Open jobs of the configured task types, read from Striven. */
+/**
+ * Open jobs of the configured task types, read from Striven.
+ *
+ * With openTaskStatusIds set, Striven filters by status and every page is read. Without
+ * it, finished tasks come back too: newest first, so if the cap is hit the oldest are the
+ * ones left out, and the board says the list was cut short.
+ */
 export async function loadOpenJobs(reader: StrivenReadApi, config: OpsConfig): Promise<{ jobs: Job[]; truncated: boolean }> {
   if (config.jobTaskTypeIds.length === 0) throw new Error("jobTaskTypeIds is not set in the ops config.");
   const ids: number[] = [];
@@ -87,18 +95,22 @@ export async function loadOpenJobs(reader: StrivenReadApi, config: OpsConfig): P
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const { rows, totalCount } = searchRows<TaskRow>(
       await reader.search("/v2/tasks/search", {
-        Type: config.jobTaskTypeIds.map((id) => ({ Id: id })),
+        Type: config.jobTaskTypeIds,
+        ...(config.openTaskStatusIds.length ? { Status: config.openTaskStatusIds } : {}),
+        SortExpression: "DateCreated",
+        SortOrder: 2,
         PageIndex: page,
-        PageSize: 100,
+        PageSize: PAGE_SIZE,
       }),
       "task search",
     );
     for (const row of rows) if (typeof row.Id === "number" && !CLOSED.test(row.Status?.Name ?? "")) ids.push(row.Id);
-    if (rows.length < 100 || (totalCount !== undefined && (page + 1) * 100 >= totalCount)) {
+    if (rows.length < PAGE_SIZE || (totalCount !== undefined && (page + 1) * PAGE_SIZE >= totalCount)) {
       truncated = false;
       break;
     }
   }
+  if (ids.length > MAX_OPEN_JOBS) throw new Error(`More than ${MAX_OPEN_JOBS} open jobs: narrow jobTaskTypeIds or set openTaskStatusIds.`);
   const details = await mapLimit(ids, 5, async (id) => toPascalKeys(await reader.get<unknown>(`/v2/tasks/${id}`)) as TaskDetail);
   return { jobs: details.map(toJob).filter((job): job is Job => job !== null), truncated };
 }

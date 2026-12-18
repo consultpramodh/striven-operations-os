@@ -93,7 +93,15 @@ function route(f: Fake, method: string, path: string, body: unknown): Response {
   }
   if (path === "/v2/tasks/search") {
     const title = typeof b.Title === "string" ? b.Title : null;
-    const rows = [...f.tasks.values()].filter((t) => (title ? String(t.Title).includes(title) : true)).map((t) => ({ Id: t.Id, Title: t.Title, Status: t.Status }));
+    if (Array.isArray(b.Type) && b.Type.some((x) => typeof x !== "number")) return json({ message: "Type must be a list of IDs" }, 400);
+    if (Array.isArray(b.Status) && b.Status.some((x) => typeof x !== "number")) return json({ message: "Status must be a list of IDs" }, 400);
+    const types = Array.isArray(b.Type) ? (b.Type as number[]) : null;
+    const statuses = Array.isArray(b.Status) ? (b.Status as number[]) : null;
+    const rows = [...f.tasks.values()]
+      .filter((t) => (title ? String(t.Title).includes(title) : true))
+      .filter((t) => (types ? types.includes(Number((t.Type as Rec | undefined)?.Id)) : true))
+      .filter((t) => (statuses ? statuses.includes(Number((t.Status as Rec).Id)) : true))
+      .map((t) => ({ Id: t.Id, Title: t.Title, Type: t.Type, Status: t.Status }));
     return page(rows);
   }
   if (path === "/v2/tasks" && method === "POST") {

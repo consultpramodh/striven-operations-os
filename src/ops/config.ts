@@ -13,6 +13,8 @@ export interface OpsConfig {
   technicians: Technician[];
   /** Task types shown on the dispatch board and in the field app. */
   jobTaskTypeIds: number[];
+  /** Task status IDs that count as open (from the readiness report). Empty: filter by name after reading. */
+  openTaskStatusIds: number[];
   /** Task type a service call becomes. */
   serviceTaskTypeId: number | null;
   /** Opportunity type a quote request becomes. */
@@ -28,6 +30,7 @@ export interface OpsConfig {
 export const DEFAULT_OPS_CONFIG: OpsConfig = {
   technicians: [],
   jobTaskTypeIds: [],
+  openTaskStatusIds: [],
   serviceTaskTypeId: null,
   quoteOpportunityTypeId: null,
   jobsPerTechPerDay: 4,
@@ -63,6 +66,10 @@ export function parseOpsConfig(raw: unknown): OpsConfig {
   if (input.jobTaskTypeIds !== undefined) {
     if (!Array.isArray(input.jobTaskTypeIds)) throw new Error("ops config: jobTaskTypeIds must be a list");
     config.jobTaskTypeIds = input.jobTaskTypeIds.map((value, index) => id(value, `jobTaskTypeIds[${index}]`));
+  }
+  if (input.openTaskStatusIds !== undefined) {
+    if (!Array.isArray(input.openTaskStatusIds)) throw new Error("ops config: openTaskStatusIds must be a list");
+    config.openTaskStatusIds = input.openTaskStatusIds.map((value, index) => id(value, `openTaskStatusIds[${index}]`));
   }
   config.serviceTaskTypeId = optionalId(input.serviceTaskTypeId, "serviceTaskTypeId");
   config.quoteOpportunityTypeId = optionalId(input.quoteOpportunityTypeId, "quoteOpportunityTypeId");
