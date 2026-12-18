@@ -442,6 +442,8 @@ test("ops readiness reads type, employee and record shapes and keeps no emails",
     ]);
     assert.deepEqual(report.markDoneRequiredFields, { "11": ["Serial number"] });
     assert.deepEqual(report.opportunityTypes, [{ id: 3, name: "Quote" }]);
+    assert.deepEqual(report.recentAssigneesByTaskType, { "10": { "11": 1, "12": 1 } });
+    assert.deepEqual((report.opportunityTypeUsage as Array<{ id: number }>).map((o) => o.id), [3]);
     assert.ok(!JSON.stringify(report).includes("example.test"), "employee emails must not be kept");
     assert.deepEqual(f.writes, []);
   } finally {

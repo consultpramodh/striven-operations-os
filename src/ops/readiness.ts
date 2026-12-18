@@ -172,6 +172,47 @@ export async function runOpsReadiness(reader: StrivenReadApi): Promise<{ checks:
     }
   }
 
+  // Usage evidence for filling the config: how much each task type is used, who is assigned
+  // to its recent tasks (field technicians show up on install and service types), and how
+  // many opportunities each type has. Counts and IDs only; no customer data is kept.
+  if (taskTypes?.length) {
+    const usage: Array<{ id: number; name: string; active: boolean; total: number | null; latestCreated: string | null }> = [];
+    const assignees: Record<string, Record<string, number>> = {};
+    await check("task type usage and recent assignees", false, async () => {
+      for (const type of taskTypes.filter((t) => t.id > 0)) {
+        const { rows, totalCount } = searchRows<Row>(
+          await reader.search<unknown>("/v2/tasks/search", { Type: [type.id], SortExpression: "DateCreated", SortOrder: 2, PageIndex: 0, PageSize: 20 }),
+          "task search",
+        );
+        usage.push({ id: type.id, name: type.name, active: type.active !== false, total: totalCount ?? null, latestCreated: typeof rows[0]?.DateCreated === "string" ? rows[0].DateCreated.slice(0, 10) : null });
+        if (type.active === false) continue;
+        const counts: Record<string, number> = {};
+        for (const row of rows) {
+          if (typeof row.Id !== "number") continue;
+          const list = await reader.get<unknown>(`/v2/tasks/${row.Id}/assignments`);
+          for (const a of Array.isArray(list) ? (list as Row[]) : []) {
+            if (String(a.Type ?? "").toLowerCase() === "employee" && typeof a.Id === "number") counts[String(a.Id)] = (counts[String(a.Id)] ?? 0) + 1;
+          }
+        }
+        if (Object.keys(counts).length) assignees[String(type.id)] = counts;
+      }
+      return { value: undefined };
+    });
+    report.taskTypeUsage = usage;
+    report.recentAssigneesByTaskType = assignees;
+  }
+  if (oppTypes?.length) {
+    const counts: Array<{ id: number; name: string; total: number | null }> = [];
+    await check("opportunity type usage", false, async () => {
+      for (const type of oppTypes) {
+        const { totalCount } = searchRows<Row>(await reader.search<unknown>("/v1/opportunities/search", { OpportunityTypeId: type.id, PageIndex: 0, PageSize: 1 }), "opportunity search");
+        counts.push({ id: type.id, name: type.name, total: totalCount ?? null });
+      }
+      return { value: undefined };
+    });
+    report.opportunityTypeUsage = counts;
+  }
+
   // Items: price lists search by ItemNumber and re-read the full item before saving.
   const firstItem = await check("items/search readable", true, async () => {
     const { rows } = searchRows<Row>(await reader.search<unknown>("/v1/items/search", { PageIndex: 0, PageSize: 1 }), "item search");
