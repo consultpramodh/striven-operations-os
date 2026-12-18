@@ -11,7 +11,7 @@ interface VendorSearchRow {
   Name?: string | null;
 }
 
-const LEGAL_SUFFIXES = new Set(["inc", "ltd", "llc", "corp", "co", "limited", "incorporated", "the"]);
+const LEGAL_SUFFIXES = new Set(["inc", "ltd", "llc", "corp", "co", "limited", "incorporated", "corporation", "the"]);
 
 /** Lower-case, strip punctuation and legal suffixes: "The Home Depot, Inc." -> "home depot". */
 export function normalizeVendorName(name: string): string {

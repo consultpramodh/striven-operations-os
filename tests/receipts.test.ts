@@ -145,6 +145,7 @@ test("vendor matching: alias wins, one exact match resolves, several do not", as
 test("aliases ignore trailing store numbers but not a different store name", async () => {
   assert.equal(aliasKey("THE HOME DEPOT #7012"), "home depot");
   assert.equal(aliasKey("RONA Inc. 61234"), "rona");
+  assert.equal(aliasKey("Canadian Tire Corporation"), "canadian tire");
   const aliases = { "home depot": 500, rona: 500 };
   for (const printed of ["The Home Depot #7012", "HOME DEPOT 1144", "RONA", "Rona inc."]) {
     const match = await matchVendor(printed, aliases, searchOnly([]));
