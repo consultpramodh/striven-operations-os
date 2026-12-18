@@ -44,7 +44,7 @@ The sign-in cookie is marked Secure whenever the app is not on localhost, so it 
 
 ### On Render instead
 
-`render.yaml` deploys the same image to Render with a 1 GB persistent disk at `/data` and HTTPS included. In Render, create a Blueprint from this repository, fill in the secret values, then upload `users.json`, `ops.config.json` and `receipts.config.json` to `/data/tenant-manifest/` from the service's shell. The disk needs a paid instance: the free plan loses files on every restart. Render takes daily snapshots of the disk; the backup script below still gives you a copy you hold yourself.
+`render.yaml` deploys the same image to Render with HTTPS and a persistent disk. The steps are in `docs/RENDER.md`.
 
 ## Backups
 

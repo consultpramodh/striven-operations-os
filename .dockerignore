@@ -5,7 +5,8 @@ node_modules
 tenant-manifest
 ops-data
 receipts-data
-deploy
+deploy/data
+deploy/.env
 out
 backups
 tests

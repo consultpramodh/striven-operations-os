@@ -10,8 +10,10 @@ RUN npm ci --ignore-scripts --include=dev && npm cache clean --force
 COPY src ./src
 COPY web ./web
 COPY tsconfig.json ./
+COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN mkdir -p /data && chown -R node:node /data
-USER node
+# Starts as root only to prepare /data (a mounted disk is root-owned), then drops to "node".
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 EXPOSE 8787
-HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=5s CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "--import", "tsx", "src/server/main.ts"]

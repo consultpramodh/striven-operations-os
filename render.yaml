@@ -1,11 +1,17 @@
-# Render blueprint: one web service built from the Dockerfile, with a persistent disk for
-# the app's data (leads, records, users, config). A disk needs a paid instance; the free
-# plan loses files on every restart, so it is not suitable.
+# Render blueprint: one Docker web service with a persistent disk for the app's data.
+# Secret Files (ops.config.json, receipts.config.json, users.json) are added in the
+# dashboard, not here: see docs/RENDER.md. A disk needs a paid instance; the free plan
+# loses files on every restart.
 services:
   - type: web
     name: cf-operations
     runtime: docker
+    dockerfilePath: ./Dockerfile
+    branch: claude/relaxed-ptolemy-zqhawe
+    autoDeploy: true
+    region: ohio
     plan: starter
+    numInstances: 1
     healthCheckPath: /healthz
     disk:
       name: data
