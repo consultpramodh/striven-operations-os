@@ -62,7 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p out/receipts-readiness
-          openssl rand 32 > "$RUNNER_TEMP/k"
+          openssl rand -hex 32 | tr -d "\n" > "$RUNNER_TEMP/k"
           openssl enc -aes-256-cbc -pbkdf2 -salt \
             -in "$READINESS_OUT" -out out/receipts-readiness/report.json.enc \
             -pass file:"$RUNNER_TEMP/k"
