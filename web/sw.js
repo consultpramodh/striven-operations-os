@@ -1,6 +1,6 @@
 // Keeps the app shell available with no signal. API calls always go to the network;
 // the field screen keeps its own copy of the day's jobs and a queue of actions.
-const SHELL = "cf-ops-shell-v2";
+const SHELL = "cf-ops-shell-v3";
 const FILES = ["/", "/app.js", "/app.css", "/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {

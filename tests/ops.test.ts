@@ -16,7 +16,7 @@ import { ageInvoices, workload } from "../src/owner/reports.js";
 import { applyRun, approveRows, compareLine, parseCsv, readPriceList, startRun, type PriceRun } from "../src/pricelists/pricelist.js";
 import { createApp } from "../src/server/app.js";
 import { hashPin, Sessions, UserDirectory, type AppUser } from "../src/server/auth.js";
-import { NullNotifier } from "../src/ops/notify.js";
+import { NullNotifier, openLink, WebhookNotifier } from "../src/ops/notify.js";
 import { ProblemInbox } from "../src/ops/problems.js";
 import { DEFAULT_RECEIPTS_CONFIG } from "../src/receipts/config.js";
 import { ReceiptStore } from "../src/receipts/store.js";
@@ -420,6 +420,8 @@ test("web app: sign-in, roles, request header, and a call that becomes a job", a
     assert.equal((await call("/api/leads", undefined, office)).status, 401, "a removed person is signed out");
     assert.equal((await call("/api/users/remove", { name: "Owner" }, owner)).status, 400);
     assert.match(await readFile(join(dir, "users.json"), "utf8"), /"Devin"/);
+    assert.deepEqual((await call("/api/alerts/test", {}, owner)).body, { configured: false, sent: false });
+    assert.equal((await call("/api/alerts/test", {}, tech)).status, 401);
   } finally {
     server.close();
     restore();
@@ -509,7 +511,7 @@ test("safety calls alert straight away, and failed writes wait in the problems i
     const cookie = (await post("/api/login", { name: "Office", pin: "111111" })).headers.get("set-cookie")?.split(";")[0] ?? "";
     assert.equal((await post("/api/leads", { source: "phone", text: "smells gas" }, cookie)).status, 200);
     assert.equal(notifier.sent.length, 1);
-    assert.match(notifier.sent[0] ?? "", /^SAFETY CALL/);
+    assert.match(notifier.sent[0] ?? "", /^\*SAFETY CALL: gas, CO or fire risk\*\nLinda Ferris, 250 555 0142\nSmells gas near the insert\./);
 
     await ledger.append({ at: "2026-12-18T10:00:00.000Z", workflow: "dispatch", method: "PATCH", path: "/v2/tasks/900", idempotencyKey: "k1", approvedBy: "Office", outcome: "AMBIGUOUS", detail: "timeout" });
     await ledger.append({ at: "2026-12-18T10:01:00.000Z", workflow: "dispatch", method: "PATCH", path: "/v2/tasks/901", idempotencyKey: "k2", approvedBy: "Office", outcome: "CREATED_VERIFIED", recordId: 901 });
@@ -535,4 +537,30 @@ test("sign-in lockouts survive a restart", async () => {
   await first.settled();
   const second = new Sessions("x".repeat(40), path);
   assert.throws(() => second.login(users, "Office", "111111"), /Too many wrong PINs/);
+});
+
+test("alerts: Google Chat webhook gets a text message, failures never throw, and links use the public address", async () => {
+  const url = "https://chat.googleapis.com/v1/spaces/AAA/messages?key=k&token=t";
+  assert.throws(() => new WebhookNotifier("http://chat.googleapis.com/x"), /https/);
+  const original = globalThis.fetch;
+  const seen: Array<{ url: string; body: unknown; type: string | null }> = [];
+  try {
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(input), body: JSON.parse(String(init?.body)), type: new Headers(init?.headers).get("content-type") });
+      return new Response("{}", { status: 200 });
+    }) as typeof fetch;
+    assert.equal(await new WebhookNotifier(url).send("*SAFETY CALL*\nLinda"), true);
+    assert.deepEqual(seen[0], { url, body: { text: "*SAFETY CALL*\nLinda" }, type: "application/json" });
+    globalThis.fetch = (async () => new Response("no", { status: 403 })) as typeof fetch;
+    assert.equal(await new WebhookNotifier(url).send("x"), false);
+    globalThis.fetch = (async () => {
+      throw new TypeError("network down");
+    }) as typeof fetch;
+    assert.equal(await new WebhookNotifier(url).send("x"), false);
+  } finally {
+    globalThis.fetch = original;
+  }
+  assert.equal(openLink("calls", "Lead L1", { RENDER_EXTERNAL_URL: "https://cf-operations.onrender.com/" }), "Lead L1: https://cf-operations.onrender.com/#calls");
+  assert.equal(openLink("calls", "Lead L1", { APP_URL: "https://ops.example.ca", RENDER_EXTERNAL_URL: "https://x.onrender.com" }), "Lead L1: https://ops.example.ca/#calls");
+  assert.equal(openLink("today", "Open Problems", {}), "Open Problems in the operations app.");
 });

@@ -64,7 +64,22 @@ The sign-in cookie is marked Secure whenever the app is not on localhost, so it 
 
 ## Alerts and problems
 
-Set `ALERT_WEBHOOK_URL` to an incoming-webhook URL from Slack, a Microsoft Teams workflow or Google Chat. The app posts there:
+Set `ALERT_WEBHOOK_URL` to an incoming-webhook URL. Google Chat is the expected choice; Slack and Microsoft Teams workflows accept the same message.
+
+### Google Chat
+
+1. In Google Chat on the web, create a space for alerts, for example "CF Ops Alerts", and add the people who should be told: the owner, the office, and whoever is on call.
+2. Open the space's name at the top, choose **Apps & integrations**, then **Webhooks** (on some accounts: **Add webhooks**).
+3. Name it "Operations app", save, and copy the URL. It starts with `https://chat.googleapis.com/v1/spaces/`.
+4. Put that URL in `ALERT_WEBHOOK_URL` (on Render: **Environment**, then save to redeploy).
+5. Sign in as the owner, open **People**, and press **Send test alert**. The message should appear in the space within seconds.
+6. Each member should set the space's notifications to **All messages** on their phone, so a gas or CO call is not missed.
+
+If there is no Webhooks option, a Google Workspace administrator has to allow incoming webhooks for Google Chat in the Admin console. Treat the URL like a password: anyone who has it can post into the space. If it leaks, delete the webhook in the space and make a new one.
+
+Links in alerts point to the app's address: `APP_URL`, or on Render the address Render provides.
+
+The app posts:
 
 - as soon as a call is read as a gas smell, CO alarm or fire risk, with the caller's name and number;
 - whenever a Striven change is refused, unclear or blocked.

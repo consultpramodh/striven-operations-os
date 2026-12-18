@@ -11,7 +11,7 @@ Cost: a paid Starter instance plus the disk; see Render's pricing page for curre
 3. Fill in the values it asks for:
    - `STRIVEN_CLIENT_ID`, `STRIVEN_CLIENT_SECRET`: the same Striven API credentials the GitHub Actions secrets use.
    - `ANTHROPIC_API_KEY`: for reading calls and receipt photos.
-   - `ALERT_WEBHOOK_URL`: the chat webhook for gas/CO calls and failed Striven changes. Leave empty until you have one.
+   - `ALERT_WEBHOOK_URL`: the Google Chat webhook for gas/CO calls and failed Striven changes. How to make one is in `docs/OPERATIONS.md` under "Google Chat". It can be added later; then use **Send test alert** on the People screen.
    `SOS_APP_SECRET` is generated for you.
 4. Before the first deploy finishes, open the service's **Environment > Secret Files** and add three files, with these exact names, from the prepared copies (kept out of Git):
    - `ops.config.json`

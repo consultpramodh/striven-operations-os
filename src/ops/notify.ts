@@ -43,6 +43,18 @@ export class WebhookNotifier implements Notifier {
   }
 }
 
+/** The app's public address for links in alerts: APP_URL, or the one Render sets. */
+export function appUrl(env: NodeJS.ProcessEnv = process.env): string | null {
+  const url = env.APP_URL || env.RENDER_EXTERNAL_URL;
+  return url ? url.replace(/\/+$/, "") : null;
+}
+
+/** "Open it: <url>#view" when the app's address is known, else a plain pointer. */
+export function openLink(view: string, words: string, env: NodeJS.ProcessEnv = process.env): string {
+  const base = appUrl(env);
+  return base ? `${words}: ${base}/#${view}` : `${words} in the operations app.`;
+}
+
 export function notifierFromEnv(env: NodeJS.ProcessEnv = process.env): Notifier {
   return env.ALERT_WEBHOOK_URL ? new WebhookNotifier(env.ALERT_WEBHOOK_URL) : new NullNotifier();
 }

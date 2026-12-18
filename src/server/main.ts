@@ -7,7 +7,7 @@ import { FieldLedger } from "../field/jobs.js";
 import { ClaudeLeadExtractor } from "../leads/extract.js";
 import type { LeadRecord } from "../leads/types.js";
 import { loadOpsConfig } from "../ops/config.js";
-import { notifierFromEnv } from "../ops/notify.js";
+import { notifierFromEnv, openLink } from "../ops/notify.js";
 import { explain, ProblemInbox } from "../ops/problems.js";
 import { JsonStore } from "../ops/store.js";
 import type { PriceRun } from "../pricelists/pricelist.js";
@@ -34,7 +34,7 @@ async function main(): Promise<void> {
   const runtime = createStrivenRuntime(app, dataDir);
   const notifier = notifierFromEnv();
   runtime.ledger.onProblem((entry) => {
-    void notifier.send(`Striven change needs a look (${entry.workflow}): ${explain(entry)} Open Problems in the operations app.`);
+    void notifier.send(`*Striven change needs a look* (${entry.workflow})\n${explain(entry)}\n${openLink("today", "Open Problems")}`);
   });
   const handler = createApp({
     users,

@@ -358,7 +358,8 @@
     S.people = users;
     const roleName = { owner: "Owner", office: "Office", tech: "Technician" };
     const techName = (id) => technicians.find((t) => t.employeeId === id)?.name;
-    return `<header class="top"><div><h1>People</h1><p class="sub">Who can sign in, and what they can do. Removing someone or changing their PIN signs them out straight away.</p></div></header>
+    return `<header class="top"><div><h1>People</h1><p class="sub">Who can sign in, and what they can do. Removing someone or changing their PIN signs them out straight away.</p></div>
+      <div class="act"><button class="btn" data-act="testalert">Send test alert</button></div></header>
     <div class="grid g2">
       <section class="card"><h2>${users.length} people</h2><div class="scroll"><table><thead><tr><th>Name</th><th>Role</th><th>Striven employee</th><th></th></tr></thead><tbody>${users
         .map((u) => `<tr><td>${esc(u.name)}</td><td>${roleName[u.role]}</td><td>${u.employeeId ? `${u.employeeId}${techName(u.employeeId) ? "" : ' <span class="tag warn">not on the dispatch board</span>'}` : ""}</td><td>${u.name.toLowerCase() === me.user.name.toLowerCase() ? '<span class="m">You</span>' : `<button class="btn sm" data-act="uremove" data-name="${esc(u.name)}">Remove</button>`}</td></tr>`)
@@ -412,6 +413,10 @@
     switch (d.act) {
       case "reload": return render();
       case "refresh": S.fresh = true; return render();
+      case "testalert": return run(async () => {
+        const r = await api("/api/alerts/test", {});
+        toast(!r.configured ? "Alerts are not set up: ALERT_WEBHOOK_URL is empty." : r.sent ? "Test alert sent. Check the Google Chat space." : "The alert could not be delivered. Check the webhook address.");
+      });
       case "pack": {
         const note = window.prompt("What was done? For example: checked Striven, it saved.");
         if (!note || !note.trim()) return;

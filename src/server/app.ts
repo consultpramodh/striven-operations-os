@@ -9,7 +9,7 @@ import type { LeadRecord, LeadSource } from "../leads/types.js";
 import { SAFETY_GUIDANCE } from "../leads/types.js";
 import { closeLead, confirmCustomer, createCustomer, createOpportunity, createServiceTask, receiveLead } from "../leads/workflow.js";
 import type { OpsConfig } from "../ops/config.js";
-import type { Notifier } from "../ops/notify.js";
+import { type Notifier, NullNotifier, openLink } from "../ops/notify.js";
 import { explain, type ProblemInbox } from "../ops/problems.js";
 import type { JsonStore } from "../ops/store.js";
 import { loadReceivables, workload } from "../owner/reports.js";
@@ -183,7 +183,9 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     const x = record.extraction;
     if (x?.safety_concern) {
       const who = [x.first_name, x.last_name].filter(Boolean).join(" ") || "unknown caller";
-      void deps.notifier.send(`SAFETY CALL (gas, CO or fire risk): ${who}${x.phone ? `, ${x.phone}` : ""}. ${x.summary} Call them back now. Lead ${record.id} in the operations app.`);
+      void deps.notifier.send(
+        `*SAFETY CALL: gas, CO or fire risk*\n${who}${x.phone ? `, ${x.phone}` : ""}\n${x.summary}\nCall them back now. ${openLink("calls", `Lead ${record.id}`)}`,
+      );
     }
     return leadView(record);
   });
@@ -347,6 +349,13 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
   on("POST", "/api/problems/ack", OFFICE, async ({ user, body }) => {
     await deps.problems.acknowledge(str(body, "key", 200), user.name, str(body, "note", 500));
     return { ok: true };
+  });
+
+  // ---------- alerts (owner) ----------
+  on("POST", "/api/alerts/test", OWNER, async ({ user }) => {
+    if (deps.notifier instanceof NullNotifier) return { configured: false, sent: false };
+    const sent = await deps.notifier.send(`Test alert from Classic Fireplace Operations, sent by ${user.name}. Gas and CO calls and Striven problems will appear in this space.`);
+    return { configured: true, sent };
   });
 
   // ---------- people (owner) ----------
