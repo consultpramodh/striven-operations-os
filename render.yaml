@@ -1,0 +1,30 @@
+# Render blueprint: one web service built from the Dockerfile, with a persistent disk for
+# the app's data (leads, records, users, config). A disk needs a paid instance; the free
+# plan loses files on every restart, so it is not suitable.
+services:
+  - type: web
+    name: cf-operations
+    runtime: docker
+    plan: starter
+    healthCheckPath: /healthz
+    disk:
+      name: data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: SOS_APP_SECRET
+        generateValue: true
+      - key: STRIVEN_CLIENT_ID
+        sync: false
+      - key: STRIVEN_CLIENT_SECRET
+        sync: false
+      - key: STRIVEN_BASE_URL
+        value: https://api.striven.com
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: ALERT_WEBHOOK_URL
+        sync: false
+      - key: SOS_WRITES_ENABLED
+        value: "false"
+      - key: SOS_WRITE_WORKFLOWS
+        value: ""

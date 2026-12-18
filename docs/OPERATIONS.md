@@ -42,6 +42,10 @@ Technicians' phones need an HTTPS address. `deploy/` runs the app and [Caddy](ht
 
 The sign-in cookie is marked Secure whenever the app is not on localhost, so it only works over HTTPS.
 
+### On Render instead
+
+`render.yaml` deploys the same image to Render with a 1 GB persistent disk at `/data` and HTTPS included. In Render, create a Blueprint from this repository, fill in the secret values, then upload `users.json`, `ops.config.json` and `receipts.config.json` to `/data/tenant-manifest/` from the service's shell. The disk needs a paid instance: the free plan loses files on every restart. Render takes daily snapshots of the disk; the backup script below still gives you a copy you hold yourself.
+
 ## Backups
 
 `scripts/backup.sh` makes an encrypted copy of `deploy/data/`: leads, price runs, the field and audit records, receipt photos, users and config. Striven is the system of record and is not copied.
