@@ -9,6 +9,8 @@ import type { LeadRecord, LeadSource } from "../leads/types.js";
 import { SAFETY_GUIDANCE } from "../leads/types.js";
 import { closeLead, confirmCustomer, createCustomer, createOpportunity, createServiceTask, receiveLead } from "../leads/workflow.js";
 import type { OpsConfig } from "../ops/config.js";
+import type { Notifier } from "../ops/notify.js";
+import { explain, type ProblemInbox } from "../ops/problems.js";
 import type { JsonStore } from "../ops/store.js";
 import { loadReceivables, workload } from "../owner/reports.js";
 import { applyRun, approveRows, startRun, type PriceRun } from "../pricelists/pricelist.js";
@@ -21,11 +23,13 @@ import { effectiveReceipt } from "../receipts/validate.js";
 import { approveReceipt, confirmVendor, postReceipt, rejectReceipt, resolveAmbiguous, submitReceipt } from "../receipts/workflow.js";
 import type { StrivenReadApi } from "../striven/casing.js";
 import type { StrivenWriteGate, WriteGateSwitches } from "../striven/write-gate.js";
-import type { AppUser, Role, Session, Sessions } from "./auth.js";
+import type { Role, Session, Sessions, UserDirectory } from "./auth.js";
 
 export interface AppDeps {
-  users: AppUser[];
+  users: UserDirectory;
   sessions: Sessions;
+  notifier: Notifier;
+  problems: ProblemInbox;
   reader: StrivenReadApi;
   gate: StrivenWriteGate;
   switches: WriteGateSwitches;
@@ -63,6 +67,7 @@ const ALL: Role[] = ["owner", "office", "tech"];
 const OFFICE: Role[] = ["owner", "office"];
 const OWNER: Role[] = ["owner"];
 const MAX_BODY = 9 * 1024 * 1024;
+const BOARD_CACHE_MS = 60_000;
 
 const STATIC: Record<string, string> = {
   "/": "index.html",
@@ -135,6 +140,23 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
     routes.push({ method, pattern: new RegExp(`^${path.replace(/:id/g, "([A-Za-z0-9-]+)")}$`), roles, handler });
 
   const opsDeps = () => ({ reader: deps.reader, gate: deps.gate, config: deps.ops });
+
+  // Open jobs are read once a minute at most; any change made through the app clears it.
+  let boardCache: { at: number; value: Promise<Awaited<ReturnType<typeof loadOpenJobs>>> } | null = null;
+  const openJobs = (fresh = false) => {
+    if (fresh || !boardCache || Date.now() - boardCache.at > BOARD_CACHE_MS) {
+      const value = loadOpenJobs(deps.reader, deps.ops);
+      boardCache = { at: Date.now(), value };
+      value.catch(() => {
+        if (boardCache?.value === value) boardCache = null;
+      });
+    }
+    return boardCache.value;
+  };
+  const changed = <T>(result: T): T => {
+    boardCache = null;
+    return result;
+  };
   const leadDeps = () => ({ store: deps.leads, reader: deps.reader, config: deps.ops, gate: deps.gate });
   const receiptDeps = () => ({ store: deps.receipts, config: deps.receiptsConfig, reader: deps.reader, gate: deps.gate });
   const getReceipt = async (id: string) => {
@@ -157,7 +179,13 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
   on("POST", "/api/leads", OFFICE, async ({ user, body }) => {
     const source = str(body, "source", 20) as LeadSource;
     if (!["phone", "voicemail", "web-form", "email"].includes(source)) throw new HttpError(400, "unknown source");
-    return leadView(await receiveLead({ text: str(body, "text", 20_000), source, by: user.name }, { ...leadDeps(), extractor: deps.leadExtractor }));
+    const record = await receiveLead({ text: str(body, "text", 20_000), source, by: user.name }, { ...leadDeps(), extractor: deps.leadExtractor });
+    const x = record.extraction;
+    if (x?.safety_concern) {
+      const who = [x.first_name, x.last_name].filter(Boolean).join(" ") || "unknown caller";
+      void deps.notifier.send(`SAFETY CALL (gas, CO or fire risk): ${who}${x.phone ? `, ${x.phone}` : ""}. ${x.summary} Call them back now. Lead ${record.id} in the operations app.`);
+    }
+    return leadView(record);
   });
   const lead = async (id: string) => {
     try {
@@ -178,15 +206,15 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
   on("GET", "/api/board", OFFICE, async ({ url }) => {
     const date = url.searchParams.get("date") ?? localDay();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new HttpError(400, "date must be YYYY-MM-DD");
-    const { jobs, truncated } = await loadOpenJobs(deps.reader, deps.ops);
+    const { jobs, truncated } = await openJobs(url.searchParams.get("fresh") === "1");
     return buildBoard(jobs, deps.ops, date, truncated);
   });
-  on("POST", "/api/jobs/:id/move", OFFICE, async ({ user, params, body }) => ({
-    outcomes: await moveJob(int(params[0], "job"), int(body.employeeId, "employeeId"), user.name, opsDeps()),
-  }));
-  on("POST", "/api/jobs/:id/schedule", OFFICE, async ({ user, params, body }) => ({
-    outcome: await scheduleJob(int(params[0], "job"), str(body, "start", 16), user.name, opsDeps()),
-  }));
+  on("POST", "/api/jobs/:id/move", OFFICE, async ({ user, params, body }) =>
+    changed({ outcomes: await moveJob(int(params[0], "job"), int(body.employeeId, "employeeId"), user.name, opsDeps()) }),
+  );
+  on("POST", "/api/jobs/:id/schedule", OFFICE, async ({ user, params, body }) =>
+    changed({ outcome: await scheduleJob(int(params[0], "job"), str(body, "start", 16), user.name, opsDeps()) }),
+  );
 
   // ---------- field app ----------
   const techId = (user: Session) => {
@@ -211,7 +239,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       { ...opsDeps(), ledger: deps.fieldLedger },
     ),
   }));
-  on("POST", "/api/jobs/:id/done", ALL, async ({ user, params }) => ({
+  on("POST", "/api/jobs/:id/done", ALL, async ({ user, params }) => changed({
     outcome: await completeJob({ taskId: int(params[0], "job"), employeeId: techId(user) }, opsDeps()),
   }));
 
@@ -300,7 +328,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
 
   // ---------- owner ----------
   on("GET", "/api/owner", OWNER, async () => {
-    const [receivables, open] = await Promise.all([loadReceivables(deps.reader), loadOpenJobs(deps.reader, deps.ops)]);
+    const [receivables, open] = await Promise.all([loadReceivables(deps.reader), openJobs()]);
     const leads = await deps.leads.list();
     const receipts = await deps.receipts.list();
     const monthStart = localDay().slice(0, 8);
@@ -310,6 +338,33 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
       leads: { open: leads.filter((l) => l.state !== "CLOSED" && l.state !== "ACTIONED").length, thisMonth: leads.filter((l) => l.receivedAt.slice(0, 8) === monthStart).length },
       receipts: { waiting: receipts.filter((r) => ["READY", "NEEDS_REVIEW", "APPROVED"].includes(r.state)).length },
     };
+  });
+
+  // ---------- problems ----------
+  on("GET", "/api/problems", OFFICE, async () =>
+    (await deps.problems.open()).map((p) => ({ key: p.key, at: p.at, workflow: p.workflow, action: `${p.method} ${p.path}`, by: p.approvedBy, outcome: p.outcome, plain: explain(p), detail: p.detail ?? null, recordId: p.recordId ?? null })),
+  );
+  on("POST", "/api/problems/ack", OFFICE, async ({ user, body }) => {
+    await deps.problems.acknowledge(str(body, "key", 200), user.name, str(body, "note", 500));
+    return { ok: true };
+  });
+
+  // ---------- people (owner) ----------
+  on("GET", "/api/users", OWNER, async () => ({ users: deps.users.list(), technicians: deps.ops.technicians }));
+  on("POST", "/api/users", OWNER, async ({ body }) => {
+    const role = str(body, "role", 10);
+    if (role !== "owner" && role !== "office" && role !== "tech") throw new HttpError(400, "role must be owner, office or tech");
+    const pin = typeof body.pin === "string" && body.pin !== "" ? body.pin : undefined;
+    if (pin !== undefined && !/^\d{6,12}$/.test(pin)) throw new HttpError(400, "A PIN is 6 to 12 digits.");
+    const employeeId = body.employeeId === undefined || body.employeeId === "" || body.employeeId === null ? undefined : int(body.employeeId, "employeeId");
+    await deps.users.upsert({ name: str(body, "name", 60), role, ...(pin ? { pin } : {}), ...(employeeId ? { employeeId } : {}) });
+    return { users: deps.users.list() };
+  });
+  on("POST", "/api/users/remove", OWNER, async ({ user, body }) => {
+    const name = str(body, "name", 60);
+    if (name.trim().toLowerCase() === user.name.toLowerCase()) throw new HttpError(400, "You cannot remove yourself.");
+    await deps.users.remove(name);
+    return { users: deps.users.list() };
   });
 
   // ---------- plumbing ----------
@@ -374,7 +429,7 @@ export function createApp(deps: AppDeps): (req: IncomingMessage, res: ServerResp
         return send(res, 200, { ok: true }, { "Set-Cookie": sessionCookie("", 0) });
       }
 
-      const user = deps.sessions.read(cookie(req, "sos_session"));
+      const user = deps.sessions.read(cookie(req, "sos_session"), deps.users);
       if (!user) throw new HttpError(401, "Please sign in.");
 
       const photo = url.pathname.match(/^\/api\/receipts\/([A-Za-z0-9-]+)\/photo$/);

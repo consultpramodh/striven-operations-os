@@ -213,12 +213,31 @@ export interface AuditEntry {
   detail?: string;
 }
 
+/** Outcomes a person must look at: Striven said no, the result is unclear, or the gate refused. */
+export const PROBLEM_OUTCOMES: ReadonlySet<WriteOutcome["kind"]> = new Set(["REJECTED", "AMBIGUOUS", "BLOCKED"]);
+
 export class AuditLedger {
-  constructor(private readonly path: string) {}
+  private readonly listeners: Array<(entry: AuditEntry) => void> = [];
+
+  constructor(readonly path: string) {}
+
+  /** Called after each problem entry is recorded. A listener must not throw. */
+  onProblem(listener: (entry: AuditEntry) => void): void {
+    this.listeners.push(listener);
+  }
 
   async append(entry: AuditEntry): Promise<void> {
     await mkdir(dirname(this.path), { recursive: true });
     await appendFile(this.path, `${JSON.stringify(entry)}\n`, "utf8");
+    if (PROBLEM_OUTCOMES.has(entry.outcome)) {
+      for (const listener of this.listeners) {
+        try {
+          listener(entry);
+        } catch {
+          // An alert that fails must never turn a recorded write into an error.
+        }
+      }
+    }
   }
 }
 

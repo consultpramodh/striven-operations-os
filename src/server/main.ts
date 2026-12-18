@@ -7,6 +7,8 @@ import { FieldLedger } from "../field/jobs.js";
 import { ClaudeLeadExtractor } from "../leads/extract.js";
 import type { LeadRecord } from "../leads/types.js";
 import { loadOpsConfig } from "../ops/config.js";
+import { notifierFromEnv } from "../ops/notify.js";
+import { explain, ProblemInbox } from "../ops/problems.js";
 import { JsonStore } from "../ops/store.js";
 import type { PriceRun } from "../pricelists/pricelist.js";
 import { loadReceiptsConfig } from "../receipts/config.js";
@@ -15,7 +17,7 @@ import { ReceiptStore } from "../receipts/store.js";
 import { createStrivenRuntime } from "../striven/runtime.js";
 import { switchesFromEnv } from "../striven/write-gate.js";
 import { createApp } from "./app.js";
-import { loadUsers, Sessions } from "./auth.js";
+import { Sessions, UserDirectory } from "./auth.js";
 
 async function main(): Promise<void> {
   if (existsSync(".env.local")) process.loadEnvFile(".env.local");
@@ -26,13 +28,19 @@ async function main(): Promise<void> {
   const host = process.env.HOST ?? "127.0.0.1";
   const port = Number(process.env.PORT ?? 8787);
 
-  const users = await loadUsers(usersPath).catch((error: unknown) => {
+  const users = await UserDirectory.load(usersPath).catch((error: unknown) => {
     throw new Error(`Could not read ${usersPath}: ${error instanceof Error ? error.message : String(error)}. Add users with npm run ops:user.`);
   });
   const runtime = createStrivenRuntime(app, dataDir);
+  const notifier = notifierFromEnv();
+  runtime.ledger.onProblem((entry) => {
+    void notifier.send(`Striven change needs a look (${entry.workflow}): ${explain(entry)} Open Problems in the operations app.`);
+  });
   const handler = createApp({
     users,
-    sessions: new Sessions(secret),
+    sessions: new Sessions(secret, join(dataDir, "sign-in-lockouts.json")),
+    notifier,
+    problems: new ProblemInbox(runtime.ledger.path, join(dataDir, "problems-acknowledged.jsonl")),
     reader: runtime.reader,
     gate: runtime.gate,
     switches: switchesFromEnv(),

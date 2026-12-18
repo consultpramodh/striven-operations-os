@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { buildBoard, loadOpenJobs, moveJob, scheduleJob, type Job } from "../src/dispatch/board.js";
@@ -14,12 +15,14 @@ import { JsonStore } from "../src/ops/store.js";
 import { ageInvoices, workload } from "../src/owner/reports.js";
 import { applyRun, approveRows, compareLine, parseCsv, readPriceList, startRun, type PriceRun } from "../src/pricelists/pricelist.js";
 import { createApp } from "../src/server/app.js";
-import { hashPin, Sessions, type AppUser } from "../src/server/auth.js";
+import { hashPin, Sessions, UserDirectory, type AppUser } from "../src/server/auth.js";
+import { NullNotifier } from "../src/ops/notify.js";
+import { ProblemInbox } from "../src/ops/problems.js";
 import { DEFAULT_RECEIPTS_CONFIG } from "../src/receipts/config.js";
 import { ReceiptStore } from "../src/receipts/store.js";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { switchesFromEnv, type WriteRequest } from "../src/striven/write-gate.js";
+import { AuditLedger, switchesFromEnv, type WriteRequest } from "../src/striven/write-gate.js";
 
 import { DAY, fakeStriven, install, world } from "./helpers/fake-striven.js";
 
@@ -336,13 +339,21 @@ test("web app: sign-in, roles, request header, and a call that becomes a job", a
   const f = fakeStriven();
   const restore = install(f);
   const { dir, reader, gate } = await world({});
-  const users: AppUser[] = [
-    { name: "Office", role: "office", pin: hashPin("111111") },
-    { name: "Marc", role: "tech", employeeId: 11, pin: hashPin("222222") },
-  ];
+  const users = new UserDirectory(
+    [
+      { name: "Owner", role: "owner", pin: hashPin("999999") },
+      { name: "Office", role: "office", pin: hashPin("111111") },
+      { name: "Marc", role: "tech", employeeId: 11, pin: hashPin("222222") },
+    ],
+    join(dir, "users.json"),
+  );
+  const notifier = new NullNotifier();
+  const ledger = new AuditLedger(join(dir, "ledger.jsonl"));
   const handler = createApp({
     users,
     sessions: new Sessions("x".repeat(40)),
+    notifier,
+    problems: new ProblemInbox(ledger.path, join(dir, "acks.jsonl")),
     reader,
     gate,
     switches: switchesFromEnv({}),
@@ -392,6 +403,22 @@ test("web app: sign-in, roles, request header, and a call that becomes a job", a
     assert.equal((task.body?.outcome as { kind: string }).kind, "DRY_RUN");
     assert.deepEqual(f.writes, []);
     assert.equal((await call(`/api/leads/${lead.id}/task`, {}, tech)).status, 403);
+    assert.deepEqual(notifier.sent, []);
+
+    // People: only the owner manages them; removing someone or changing a PIN ends their sessions.
+    const owner = (await call("/api/login", { name: "Owner", pin: "999999" })).cookie;
+    assert.equal((await call("/api/users", undefined, office)).status, 403);
+    assert.equal((await call("/api/users", { name: "Devin", role: "tech", pin: "333333" }, owner)).status, 400, "a tech needs an employee ID");
+    assert.equal((await call("/api/users", { name: "Devin", role: "tech", pin: "333333", employeeId: 12 }, owner)).status, 200);
+    const listed = (await call("/api/users", undefined, owner)).body as { users: Array<{ name: string; pin?: string }> };
+    assert.deepEqual(listed.users.map((u) => u.name), ["Owner", "Office", "Marc", "Devin"]);
+    assert.ok(listed.users.every((u) => u.pin === undefined), "PIN hashes never leave the server");
+    assert.equal((await call("/api/users", { name: "Marc", role: "tech", pin: "444444", employeeId: 11 }, owner)).status, 200);
+    assert.equal((await call(`/api/my/jobs?date=${DAY}`, undefined, tech)).status, 401, "a PIN change ends the old session");
+    assert.equal((await call("/api/users/remove", { name: "Office" }, owner)).status, 200);
+    assert.equal((await call("/api/leads", undefined, office)).status, 401, "a removed person is signed out");
+    assert.equal((await call("/api/users/remove", { name: "Owner" }, owner)).status, 400);
+    assert.match(await readFile(join(dir, "users.json"), "utf8"), /"Devin"/);
   } finally {
     server.close();
     restore();
@@ -440,4 +467,69 @@ test("dispatch: open jobs are searched by type and status ID lists, and closed o
   } finally {
     restore();
   }
+});
+
+test("safety calls alert straight away, and failed writes wait in the problems inbox until dealt with", async () => {
+  const f = fakeStriven();
+  const restore = install(f);
+  const { dir, reader, gate } = await world({});
+  const notifier = new NullNotifier();
+  const ledger = new AuditLedger(join(dir, "ledger.jsonl"));
+  const alerts: string[] = [];
+  ledger.onProblem((entry) => alerts.push(entry.outcome));
+  const problems = new ProblemInbox(ledger.path, join(dir, "acks.jsonl"));
+  const handler = createApp({
+    users: new UserDirectory([{ name: "Office", role: "office", pin: hashPin("111111") }], null),
+    sessions: new Sessions("x".repeat(40)),
+    notifier,
+    problems,
+    reader,
+    gate,
+    switches: switchesFromEnv({}),
+    ops: config,
+    receiptsConfig: DEFAULT_RECEIPTS_CONFIG,
+    leads: new JsonStore<LeadRecord>(join(dir, "leads"), "L"),
+    prices: new JsonStore<PriceRun>(join(dir, "prices"), "P"),
+    receipts: new ReceiptStore(join(dir, "receipts")),
+    fieldLedger: new FieldLedger(join(dir, "field.jsonl")),
+    leadExtractor: extractor(extraction({ safety_concern: true, summary: "Smells gas near the insert." })),
+    receiptExtractor: { model: "fake", extract: async () => { throw new Error("not used"); } },
+    webDir: join(process.cwd(), "web"),
+    secureCookie: false,
+  });
+  const server = createServer((req, res) => void handler(req, res));
+  await new Promise<void>((ok) => server.listen(0, "127.0.0.1", ok));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = async (path: string, body: unknown, cookie = "") =>
+    fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "sos", ...(cookie ? { Cookie: cookie } : {}) }, body: JSON.stringify(body) });
+  try {
+    const cookie = (await post("/api/login", { name: "Office", pin: "111111" })).headers.get("set-cookie")?.split(";")[0] ?? "";
+    assert.equal((await post("/api/leads", { source: "phone", text: "smells gas" }, cookie)).status, 200);
+    assert.equal(notifier.sent.length, 1);
+    assert.match(notifier.sent[0] ?? "", /^SAFETY CALL/);
+
+    await ledger.append({ at: "2026-12-18T10:00:00.000Z", workflow: "dispatch", method: "PATCH", path: "/v2/tasks/900", idempotencyKey: "k1", approvedBy: "Office", outcome: "AMBIGUOUS", detail: "timeout" });
+    await ledger.append({ at: "2026-12-18T10:01:00.000Z", workflow: "dispatch", method: "PATCH", path: "/v2/tasks/901", idempotencyKey: "k2", approvedBy: "Office", outcome: "CREATED_VERIFIED", recordId: 901 });
+    assert.deepEqual(alerts, ["AMBIGUOUS"]);
+    const open = (await (await fetch(`${base}/api/problems`, { headers: { Cookie: cookie } })).json()) as Array<{ key: string; plain: string }>;
+    assert.equal(open.length, 1);
+    assert.match(open[0]?.plain ?? "", /Check Striven/);
+    assert.equal((await post("/api/problems/ack", { key: open[0]?.key, note: "Checked: it saved" }, cookie)).status, 200);
+    assert.deepEqual(await problems.open(), []);
+    assert.equal((await post("/api/problems/ack", { key: open[0]?.key, note: "again" }, cookie)).status, 400);
+  } finally {
+    server.close();
+    restore();
+  }
+});
+
+test("sign-in lockouts survive a restart", async () => {
+  const { dir } = await world({});
+  const users = new UserDirectory([{ name: "Office", role: "office", pin: hashPin("111111") }], null);
+  const path = join(dir, "lockouts.json");
+  const first = new Sessions("x".repeat(40), path);
+  for (let i = 0; i < 5; i += 1) assert.equal(first.login(users, "Office", "000000"), null);
+  await first.settled();
+  const second = new Sessions("x".repeat(40), path);
+  assert.throws(() => second.login(users, "Office", "111111"), /Too many wrong PINs/);
 });
