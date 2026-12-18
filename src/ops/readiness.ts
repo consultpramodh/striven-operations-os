@@ -178,6 +178,8 @@ export async function runOpsReadiness(reader: StrivenReadApi): Promise<{ checks:
   if (taskTypes?.length) {
     const usage: Array<{ id: number; name: string; active: boolean; total: number | null; latestCreated: string | null }> = [];
     const assignees: Record<string, Record<string, number>> = {};
+    // How recent tasks are assigned: to employees, to another kind of assignee, or to no one.
+    const assignmentKinds: Record<string, Record<string, number>> = {};
     await check("task type usage and recent assignees", false, async () => {
       const failed: number[] = [];
       for (const type of taskTypes.filter((t) => t.id > 0)) {
@@ -196,19 +198,26 @@ export async function runOpsReadiness(reader: StrivenReadApi): Promise<{ checks:
         usage.push({ id: type.id, name: type.name, active: type.active !== false, total: totalCount ?? null, latestCreated: typeof rows[0]?.DateCreated === "string" ? rows[0].DateCreated.slice(0, 10) : null });
         if (type.active === false) continue;
         const counts: Record<string, number> = {};
+        const kinds: Record<string, number> = {};
         for (const row of rows) {
           if (typeof row.Id !== "number") continue;
           const list = await reader.get<unknown>(`/v2/tasks/${row.Id}/assignments`);
-          for (const a of Array.isArray(list) ? (list as Row[]) : []) {
-            if (String(a.Type ?? "").toLowerCase() === "employee" && typeof a.Id === "number") counts[String(a.Id)] = (counts[String(a.Id)] ?? 0) + 1;
+          const entries = Array.isArray(list) ? (list as Row[]) : [];
+          if (entries.length === 0) kinds.none = (kinds.none ?? 0) + 1;
+          for (const a of entries) {
+            const kind = String(a.Type ?? "unknown").toLowerCase();
+            kinds[kind] = (kinds[kind] ?? 0) + 1;
+            if (kind === "employee" && typeof a.Id === "number") counts[String(a.Id)] = (counts[String(a.Id)] ?? 0) + 1;
           }
         }
         if (Object.keys(counts).length) assignees[String(type.id)] = counts;
+        assignmentKinds[String(type.id)] = kinds;
       }
       return { value: undefined, ok: failed.length === 0, note: failed.length ? `${failed.length} types could not be read` : undefined };
     });
     report.taskTypeUsage = usage;
     report.recentAssigneesByTaskType = assignees;
+    report.recentAssignmentKindsByTaskType = assignmentKinds;
   }
   if (oppTypes?.length) {
     const counts: Array<{ id: number; name: string; total: number | null }> = [];
